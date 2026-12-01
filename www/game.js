@@ -156,9 +156,9 @@ const detail = detailTexture();
 const terrainMat = toon('#ffffff', { vertexColors: true, map: detail });
 
 const PAL = {
-  sand: new THREE.Color('#f0dfae'), wetSand: new THREE.Color('#d9c48e'),
-  grassLight: new THREE.Color('#a9cc52'), grass: new THREE.Color('#84b443'), grassDark: new THREE.Color('#5f9433'),
-  verge: new THREE.Color('#bccb63'), town: new THREE.Color('#79a446'), yard: new THREE.Color('#d8cfa4'),
+  sand: new THREE.Color('#f3e2b0'), wetSand: new THREE.Color('#d9c48e'),
+  grassLight: new THREE.Color('#b4d457'), grass: new THREE.Color('#86b943'), grassDark: new THREE.Color('#4f8a2e'),
+  dry: new THREE.Color('#c9cf6a'), verge: new THREE.Color('#a9c955'), town: new THREE.Color('#6d9c40'), yard: new THREE.Color('#ddd3a8'),
 };
 const tmp = new THREE.Color();
 
@@ -167,8 +167,11 @@ function terrainColor(x, z, h) {
   if (h < 0.2) return tmp.copy(PAL.wetSand);
   if (h < 2.0) return tmp.copy(PAL.sand);
   if (Math.abs(d) < FLAT + 1.5) return tmp.copy(PAL.verge);
-  const n = 0.5 + 0.5 * Math.sin(x * 0.09 + Math.cos(z * 0.06) * 2.5) * Math.cos(z * 0.05 + x * 0.02);
-  tmp.copy(PAL.grassLight).lerp(PAL.grassDark, n * 0.8);
+  // två skalor av fläckar: stora ljusa/mörka partier och små variationer
+  const n1 = 0.5 + 0.5 * Math.sin(x * 0.021 + Math.cos(z * 0.017) * 2.0) * Math.cos(z * 0.019 - x * 0.011);
+  const n2 = 0.5 + 0.5 * Math.sin(x * 0.13 + Math.cos(z * 0.11) * 2.5) * Math.cos(z * 0.09 + x * 0.05);
+  tmp.copy(PAL.grassLight).lerp(PAL.grass, n1).lerp(PAL.grassDark, Math.max(0, n2 - 0.45) * 0.9);
+  if (n1 < 0.25) tmp.lerp(PAL.dry, (0.25 - n1) * 2.5);
   if (d > 0) {
     // stadsdelen: mörkare gräs med ljusa gårdar
     tmp.lerp(PAL.town, 0.5);
@@ -316,7 +319,18 @@ const WHITE = new THREE.Color('#ffffff');
 // geometrier
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const roofGeo = new THREE.ConeGeometry(0.75, 1, 4, 1).rotateY(Math.PI / 4);
-const crownGeo = new THREE.IcosahedronGeometry(1, 1);
+// Trädkronor: bucklig klump (förskjutna hörn) med mjuka normaler
+const crownGeo = (() => {
+  const g = new THREE.IcosahedronGeometry(1, 2);
+  const p = g.attributes.position, n = g.attributes.normal;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const k = 1 + 0.16 * Math.sin(x * 5.1 + y * 3.3) * Math.cos(z * 4.7 - y * 2.1) + 0.08 * Math.sin(x * 11 + z * 9);
+    p.setXYZ(i, x * k, y * k * 0.9, z * k);
+    n.setXYZ(i, x, y, z);
+  }
+  return g;
+})();
 const trunkGeo = new THREE.CylinderGeometry(0.6, 1, 1, 7);
 const tuftGeo = (() => {
   const a = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
@@ -337,7 +351,7 @@ const pools = {
   wall: new Pool(boxGeo, toon('#ffffff', { map: wallTexture() }), 40, { outline: 0.035, mode: 'center' }),
   roof: new Pool(roofGeo, toon('#ffffff'), 40, { outline: 0.035, mode: 'center' }),
   trunk: new Pool(trunkGeo, toon('#6e4b2e'), 6, { outline: 0.03, shadow: true }),
-  crown: new Pool(crownGeo, toon('#ffffff'), 44, { outline: 0.04, shadow: true }),
+  crown: new Pool(crownGeo, toon('#ffffff'), 56, { outline: 0.025, shadow: true }),
   pole: new Pool(boxGeo, toon('#56636f'), 2, { outline: 0.02, mode: 'center', shadow: true }),
   lampHead: new Pool(boxGeo, toon('#3a444e'), 1, { outline: 0.02, mode: 'center' }),
   railPost: new Pool(boxGeo, toon('#efece4'), 13, { outline: 0.015, mode: 'center' }),
@@ -348,7 +362,7 @@ const pools = {
 
 const WALLS = ['#f6f3ea', '#efe4cf', '#dde5ea', '#f5e2c7', '#d9cdb8', '#f3f0f5'].map((c) => new THREE.Color(c));
 const ROOFS = ['#2b8f8c', '#35a7a2', '#2f7fa8', '#d96a2b', '#c4532f', '#e8e2d5'].map((c) => new THREE.Color(c));
-const LEAVES = ['#4f8e2e', '#68a63a', '#86bd48', '#5c9a34'].map((c) => new THREE.Color(c));
+const LEAVES = ['#3d7728', '#548f30', '#6fab3a', '#8ec64a', '#a7d258'].map((c) => new THREE.Color(c));
 const TUFTS = ['#ffffff', '#e8f0d8', '#f5f0c8', '#d8e8c0'].map((c) => new THREE.Color(c));
 
 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), s3 = new THREE.Vector3();
@@ -395,11 +409,13 @@ function buildSegment(k) {
     const lean = (r() - 0.5) * 0.3;
     pools.trunk.add(mat(x, y + 1.6 * sc, z, 0.28 * sc, 3.4 * sc, 0.28 * sc, 0, 0, lean));
     const top = y + 3.6 * sc;
-    for (let i = 0; i < 7; i++) {
-      const a = r() * Math.PI * 2, rad = (i === 0 ? 0 : 1.4 + r() * 1.0) * sc;
-      const s = (i === 0 ? 2.0 : 1.2 + r() * 0.8) * sc;
-      pools.crown.add(mat(x + Math.cos(a) * rad - lean * 3 * sc, top + (r() * 1.4 - 0.2) * sc + (i === 0 ? 0.6 * sc : 0), z + Math.sin(a) * rad, s * 1.15, s * 0.85, s, r() * 3),
-        LEAVES[Math.floor(r() * LEAVES.length)]);
+    // bred krona i lager: mörka klumpar nedtill, ljusa upptill
+    for (let i = 0; i < 9; i++) {
+      const layer = i < 4 ? 0 : i < 7 ? 1 : 2;
+      const a = r() * Math.PI * 2, rad = [2.0, 1.3, 0.5][layer] * (0.7 + r() * 0.5) * sc;
+      const s = [1.5, 1.4, 1.3][layer] * (0.8 + r() * 0.4) * sc;
+      const col = LEAVES[Math.min(4, layer * 2 + Math.floor(r() * 2))];
+      pools.crown.add(mat(x + Math.cos(a) * rad - lean * 3 * sc, top + (layer * 0.9 + r() * 0.4) * sc, z + Math.sin(a) * rad, s * 1.2, s * 0.8, s * 1.1, r() * 3), col);
     }
   };
   if (r() < 0.6) { const z = z0 - r() * SEG; tree(roadX(z) - FLAT - 1.5 - r() * 3, z, 1.1 + r() * 0.4); }
@@ -575,7 +591,13 @@ function step(dt) {
   if (d > RAIL - 0.35) {
     state.x = roadX(state.z) + RAIL - 0.35;
     state.heading = roadHeading + 0.12;
-    state.speed *= 0.85;
+    state.speed -= state.speed * 1.5 * dt;
+  }
+  // Kantstenen mot slänten till vänster: studsa tillbaka
+  if (d < -HW + 0.3) {
+    state.x = roadX(state.z) - HW + 0.3;
+    state.heading = roadHeading - 0.12;
+    state.speed -= state.speed * 1.5 * dt;
   }
 
   const ground = groundAt(state.x, state.z);
@@ -642,7 +664,8 @@ function updateCamera(dt, snap = false) {
   const back = 3.4 + state.speed * 0.03, up = 1.65;
   const tx = state.x + Math.sin(camHeading) * back;
   const tz = state.z + Math.cos(camHeading) * back;
-  const ty = Math.max(state.y + up, groundAt(tx, tz) + 1.0);
+  const mx = (tx + state.x) / 2, mz = (tz + state.z) / 2;
+  const ty = Math.max(state.y + up, groundAt(tx, tz) + 1.0, groundAt(mx, mz) + 1.2);
   camTarget.set(tx, ty, tz);
   if (snap) camPos.copy(camTarget); else camPos.lerp(camTarget, Math.min(1, dt * 6));
   camera.position.copy(camPos);

@@ -48,10 +48,10 @@ export function detailTexture() {
   g.fillStyle = '#f2f2ec';
   g.fillRect(0, 0, S, S);
   g.lineCap = 'round';
-  for (let i = 0; i < 4200; i++) {
+  for (let i = 0; i < 5200; i++) {
     const x = r() * S, y = r() * S;
-    const len = 6 + r() * 18, ang = -Math.PI / 2 + (r() - 0.5) * 0.9;
-    const v = 190 + Math.floor(r() * 65);
+    const len = 8 + r() * 22, ang = -Math.PI / 2 + (r() - 0.5) * 0.9;
+    const v = 165 + Math.floor(r() * 90);
     g.strokeStyle = `rgba(${v},${Math.min(255, v + 8)},${Math.floor(v * 0.86)},0.55)`;
     g.lineWidth = 1.5 + r() * 2.5;
     wrapDraw(S, S, x, y, 30, (px, py) => {
