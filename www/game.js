@@ -845,7 +845,7 @@ const towerGroup = new THREE.Group();
 scene.add(towerGroup);
 const stoneMat = toon('#cfc6b4'), roofMatT = toon('#c4532f'), woodMat = toon('#9a7550'), flagMat = toon('#ff8a1f', { side: THREE.DoubleSide });
 const beaconMat = new THREE.MeshBasicMaterial({ color: '#ffb02e', transparent: true, opacity: 0.6, depthWrite: false, fog: false, blending: THREE.AdditiveBlending });
-const TOWER_COLORS = { sling: '#c97a3a', water: '#3f8fd8', light: '#ffd23f', fire: '#ff6a2a', mine: '#55606e', buoy: '#d64545' };
+const TOWER_COLORS = { tele: '#8a5fd0', sling: '#c97a3a', water: '#3f8fd8', light: '#ffd23f', fire: '#ff6a2a', mine: '#55606e', buoy: '#d64545' };
 let arrivalTower = null;
 function buildTowers(targetKey, builtNow = null) {
   for (const c of [...towerGroup.children]) towerGroup.remove(c);
@@ -856,7 +856,18 @@ function buildTowers(targetKey, builtNow = null) {
     const x = tp.x * M_PER_CELL, z = tp.y * M_PER_CELL, y = isSeaTower(t.type) ? 0 : Math.max(1, baseH(x, z));
     const g = new THREE.Group();
     g.position.set(x, y, z);
-    if (t.built || key === builtNow) {
+    if ((t.built || key === builtNow) && t.type === 'tele') {
+      // teleportör: en stående ring som lyser lila
+      if (key === builtNow) { arrivalTower = g; g.scale.y = 0.05; }
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(5, 5.6, 1, 20), stoneMat); base.position.y = 0.5; addOutline(base, 0.05);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(5, 0.8, 12, 32), toon('#8a5fd0')); ring.position.y = 6.5; addOutline(ring, 0.05);
+      const portal = new THREE.Mesh(new THREE.CircleGeometry(4.3, 32), new THREE.MeshBasicMaterial({ color: '#c9a6ff', transparent: true, opacity: 0.55, side: THREE.DoubleSide, fog: false }));
+      portal.position.y = 6.5;
+      const glow = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 260, 10, 1, true),
+        new THREE.MeshBasicMaterial({ color: '#b48aff', transparent: true, opacity: 0.22, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+      glow.position.y = 140;
+      g.add(base, ring, portal, glow);
+    } else if (t.built || key === builtNow) {
       if (key === builtNow) { arrivalTower = g; g.scale.y = 0.05; }
       // högt stentorn med en lysande lykta i tornets färg (syns långt bort)
       const col = TOWER_COLORS[t.type] || '#ff8a1f';
@@ -1630,7 +1641,7 @@ function drawVattar() {
 function nearestTowerTo(x, z) {
   let best = null, bd = Infinity;
   for (const [key, t] of Object.entries((progress.td && progress.td.towers) || {})) {
-    if (!t.built) continue;
+    if (!t.built || t.type === 'tele') continue;
     const tp = towerXY(key);
     const tx = tp.x * M_PER_CELL, tz = tp.y * M_PER_CELL, d = Math.hypot(tx - x, tz - z);
     if (d < bd) { bd = d; best = { x: tx, z: tz, y: isSeaTower(t.type) ? 0 : Math.max(1, baseH(tx, tz)), type: ({ mine: 'fire', buoy: 'sling' })[t.type] || t.type }; }
@@ -1911,6 +1922,7 @@ const worldMap = createWorldMap({
   onSkate: () => startRun(),
   onJourney: (j) => startRun({ journey: j }),
   isDev: () => devMode,
+  hasTele: () => (progress.skills.teleport || 0) > 0,
 });
 
 $('btnStart').addEventListener('click', () => startRun());

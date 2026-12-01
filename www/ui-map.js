@@ -27,7 +27,11 @@ export const TOWERS = {
   buoy: { name: 'Bojkanon', icon: '⚓', color: '#d64545', sea: true, desc: 'Kanon på en boj. Skjuter långt ut över vattnet.',
     cost: [140, 130, 240], range: [3.6, 4.0, 4.5], dmg: [8, 13, 20], rate: [0.8, 0.9, 1.0] },
 };
+// teleportör (låses upp i färdighetsträdet): byggs som ett torn men skjuter inte
+TOWERS.tele = { name: 'Teleportör', icon: '🌀', color: '#8a5fd0', tele: true, desc: 'Står du vid en teleportör kan du teleportera dig till en annan.',
+  cost: [150], range: [0], dmg: [0], rate: [0] };
 export const isSeaTower = (type) => !!(TOWERS[type] && TOWERS[type].sea);
+const CABLE_COST = 40, CABLE_MAX = 3; // kabel: pris och längsta avstånd (rutor)
 const ENEMIES = {
   fog: { name: 'Dimvätte', hp: 12, speed: 1.1, lives: 1, r: 0.22, color: '#dfe6f0' },
   fast: { name: 'Vindvätte', hp: 7, speed: 1.9, lives: 1, r: 0.17, color: '#f4f8ff' },
@@ -121,7 +125,7 @@ function paintBase() {
 export const METERS_PER_CELL = M_PER_CELL; // en ruta = 1000 m i skejtvärlden
 export const fmtDist = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
 
-export function createWorldMap({ scroller, panel, bar, progress, onChange, onSkate, onJourney, isDev = () => false }) {
+export function createWorldMap({ scroller, panel, bar, progress, onChange, onSkate, onJourney, isDev = () => false, hasTele = () => false }) {
   // sparat läge
   if (!progress.td) {
     // byt ut gamla exempelsaker mot poäng
@@ -165,6 +169,29 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
   }
   const towerStat = (t, k) => TOWERS[t.type][k][t.lvl - 1];
   for (const k of Object.keys(td.towers)) if (!TOWERS[td.towers[k].type]) delete td.towers[k];
+  if (!td.links) td.links = [];
+  td.links = td.links.filter(([a, b]) => td.towers[a] && td.towers[b]);
+  let linkFrom = null; // när man drar en kabel: tornet man började från
+  let aim = null;      // sikte för det styrda tornet
+  const linksOf = (key) => td.links.filter((l) => l[0] === key || l[1] === key).map((l) => (l[0] === key ? l[1] : l[0]));
+  // stå vid ett torn (inom ca 250 m)
+  const atTower = (key) => distTo(key) < 0.26;
+  if (td.manual && (!td.towers[td.manual] || !atTower(td.manual))) td.manual = null; // flyttat iväg: kontrollen släpps
+  // hjälp från kablar: { rate, range, dmg, slow, splash }
+  function boosts(key) {
+    const b = { rate: 1, range: 1, dmg: 1, slow: 0, splash: 0 };
+    for (const o of linksOf(key)) {
+      const t = td.towers[o];
+      if (!t || !t.built || TOWERS[t.type].tele) continue;
+      b.rate *= 1.15;
+      if (t.type === 'light') b.range *= 1.2;
+      if (t.type === 'water') b.slow = Math.max(b.slow, 0.3);
+      if (t.type === 'fire') b.splash = Math.max(b.splash, 0.5);
+      if (t.type === 'mine' || t.type === 'buoy') b.dmg *= 1.15;
+    }
+    if (td.manual === key) { b.rate *= 1.5; b.dmg *= 1.5; }
+    return b;
+  }
   const distTo = (key) => { const p = key.includes(':') ? towerXY(key) : { ...parseCell(key), x: parseCell(key).c + 0.5, y: parseCell(key).r + 0.5 }; return Math.hypot(p.x - td.px, p.y - td.py); };
   const metersTo = (key) => Math.max(0, Math.round(distTo(key) * METERS_PER_CELL));
 
@@ -215,25 +242,31 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       if (e.d >= PATH.len) { e.done = true; td.lives -= E.lives; }
     }
     for (const [key, t] of Object.entries(td.towers)) {
-      if (!t.built) continue;
+      if (!t.built || TOWERS[t.type].tele) continue;
       t.cd = (t.cd || 0) - dt;
       if (t.cd > 0) continue;
       const { x: tx, y: ty } = towerXY(key);
-      const range = towerStat(t, 'range');
+      const B = boosts(key);
+      const range = towerStat(t, 'range') * B.range;
       let target = null;
+      const manual = td.manual === key && aim;
       for (const e of run.enemies) {
         if (e.done || e.hp <= 0) continue;
-        if (Math.hypot(e.x - tx, e.y - ty) <= range && (!target || e.d > target.d)) target = e;
+        if (Math.hypot(e.x - tx, e.y - ty) > range) continue;
+        // styrt torn: närmast siktet; annars den som kommit längst
+        if (manual) { if (!target || Math.hypot(e.x - aim.x, e.y - aim.y) < Math.hypot(target.x - aim.x, target.y - aim.y)) target = e; }
+        else if (!target || e.d > target.d) target = e;
       }
       if (!target) continue;
-      t.cd = 1 / towerStat(t, 'rate');
-      const dmg = towerStat(t, 'dmg');
+      t.cd = 1 / (towerStat(t, 'rate') * B.rate);
+      const dmg = towerStat(t, 'dmg') * B.dmg;
       if (t.type === 'light') {
         target.hp -= dmg;
+        if (B.slow) { target.slow = B.slow; target.slowT = 1.2; }
         run.fx.push({ kind: 'beam', x1: tx, y1: ty, x2: target.x, y2: target.y, t: 0.18 });
       } else {
         run.shots.push({ type: t.type, x: tx, y: ty, target, dmg, speed: t.type === 'fire' ? 5 : 8,
-          slow: t.type === 'water' ? towerStat(t, 'slow') : 0, splash: TOWERS[t.type].splash ? towerStat(t, 'splash') : 0 });
+          slow: Math.max(t.type === 'water' ? towerStat(t, 'slow') : 0, B.slow), splash: Math.max(TOWERS[t.type].splash ? towerStat(t, 'splash') : 0, B.splash) });
       }
     }
     for (const s of run.shots) {
@@ -311,7 +344,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       const t = towerAt(sel.key);
       g.fillStyle = 'rgba(255,255,255,.18)'; g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 2;
       const tp = towerXY(sel.key);
-      g.beginPath(); g.arc(X(tp.x), X(tp.y), X(towerStat(t, 'range')), 0, Math.PI * 2); g.fill(); g.stroke();
+      if (!TOWERS[t.type].tele) { g.beginPath(); g.arc(X(tp.x), X(tp.y), X(towerStat(t, 'range') * boosts(sel.key).range), 0, Math.PI * 2); g.fill(); g.stroke(); }
     }
     // streckad linje från mig till vald byggplats
     if (sel && towerAt(sel.key) && !towerAt(sel.key).built) {
@@ -319,9 +352,25 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       const tp = towerXY(sel.key);
       g.beginPath(); g.moveTo(X(td.px), X(td.py)); g.lineTo(X(tp.x), X(tp.y)); g.stroke(); g.setLineDash([]);
     }
+    // kablar mellan torn
+    g.lineCap = 'round';
+    for (const [a, b] of td.links) {
+      const pa = towerXY(a), pb = towerXY(b);
+      const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2 + Math.hypot(pb.x - pa.x, pb.y - pa.y) * 0.12; // hänger lite
+      for (const [w, col] of [[4, '#1d2433'], [2, '#f2b632']]) {
+        g.strokeStyle = col; g.lineWidth = w;
+        g.beginPath(); g.moveTo(X(pa.x), X(pa.y)); g.quadraticCurveTo(X(mx), X(my), X(pb.x), X(pb.y)); g.stroke();
+      }
+    }
+    if (linkFrom) {
+      const pa = towerXY(linkFrom);
+      g.setLineDash([4, 5]); g.strokeStyle = '#f2b632'; g.lineWidth = 2;
+      g.beginPath(); g.arc(X(pa.x), X(pa.y), X(CABLE_MAX), 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+    }
     for (const [key, t] of Object.entries(td.towers)) {
       const tp = towerXY(key), x = X(tp.x), y = X(tp.y), T = TOWERS[t.type];
       if (!T) continue;
+      if (td.manual === key) { g.strokeStyle = '#5ad19a'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, 15, 0, Math.PI * 2); g.stroke(); }
       g.globalAlpha = t.built ? 1 : 0.55;
       g.fillStyle = T.color; g.strokeStyle = '#2a2018'; g.lineWidth = 2;
       g.beginPath(); g.arc(x, y, 11, 0, Math.PI * 2); g.fill(); g.stroke();
@@ -377,6 +426,11 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       const o = QOFF[sel.q];
       g.strokeRect((sel.c + o[0] - 0.25) * CELL + 1.5, (sel.r + o[1] - 0.25) * CELL + 1.5, CELL / 2 - 3, CELL / 2 - 3);
     }
+    // sikte för det styrda tornet
+    if (td.manual && aim && run) {
+      g.strokeStyle = '#5ad19a'; g.lineWidth = 2.5;
+      g.beginPath(); g.arc(X(aim.x), X(aim.y), 12, 0, Math.PI * 2); g.moveTo(X(aim.x) - 18, X(aim.y)); g.lineTo(X(aim.x) + 18, X(aim.y)); g.moveTo(X(aim.x), X(aim.y) - 18); g.lineTo(X(aim.x), X(aim.y) + 18); g.stroke();
+    }
     // garage
     for (const gar of GARAGES) {
       const p = garageXY(gar);
@@ -429,6 +483,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
   }
 
   function renderPanel() {
+    if (td.manual && (!td.towers[td.manual] || !atTower(td.manual))) { td.manual = null; aim = null; } // har flyttat iväg
     let html = '';
     if (message) {
       html += `<div class="td-msg ${message.won ? 'won' : 'lost'}"><p>${message.text}</p>
@@ -438,6 +493,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       // inget valt: ingen ruta nederst, så att kartan får hela skärmen
     } else {
       const key = sel.key, cell = cellName(sel.c, sel.r), t = terrainOf(sel.c, sel.r), tw = towerAt(key);
+      const T_ = (x) => TOWERS[x.type];
       const where = `Ruta ${cell}, ${QNAME[sel.q]}`;
       const garageHere = () => GARAGES.find((gg) => { const gp = garageXY(gg); return Math.floor(gp.x) === sel.c && Math.floor(gp.y) === sel.r && (gp.x - sel.c < 0.5 ? 0 : 1) + (gp.y - sel.r < 0.5 ? 0 : 2) === sel.q && !tw; });
       const head = (icon, title, sub) => `<div class="spanel-head"><span class="spanel-icon">${icon}</span><div><strong>${title}</strong><div class="spanel-lvl">${sub}</div></div></div>`;
@@ -447,15 +503,43 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
         html += `<p>Åk dit för att bygga tornet – det är <strong>${fmtDist(m)}</strong> fågelvägen. Följ kompassen och välj rätt vägar${T.sea ? ' (i vattnet behövs amfibiebåten)' : ''}. Hinner du inte fram kommer en våg medan du är på väg, men nästa gång fortsätter du från där du kom.</p>`;
         html += `<div class="td-actions"><button class="btn" data-go ${run ? 'disabled' : ''}>🛹 Åk dit · ${fmtDist(m)}</button>
           <button class="btn btn-ghost" data-cancel>Ångra · +${T.cost[0]} p</button></div>`;
+      } else if (tw && T_(tw).tele) {
+        // teleportör
+        const here = Object.keys(td.towers).find((k) => k !== key && td.towers[k].built && TOWERS[td.towers[k].type].tele && atTower(k));
+        html += head('🌀', 'Teleportör', where) + `<p>${TOWERS.tele.desc}</p>`;
+        if (atTower(key)) html += '<p class="spanel-note">Du står här. Tryck på en annan teleportör för att åka dit.</p>';
+        else if (here) html += `<button class="btn" data-teleport>🌀 Teleportera hit</button>`;
+        else html += '<p class="spanel-note">Åk till en teleportör först, så kan du teleportera dig hit.</p>';
+        html += `<div class="td-actions"><button class="btn btn-ghost" data-sell>Sälj · +${Math.floor(TOWERS.tele.cost[0] / 2)} p</button></div>`;
       } else if (tw) {
-        const T = TOWERS[tw.type];
-        html += head(T.icon, `${T.name} · nivå ${tw.lvl}`, where);
-        html += `<p>${T.desc}</p><p>Skada ${towerStat(tw, 'dmg')} · räckvidd ${towerStat(tw, 'range')} · ${towerStat(tw, 'rate')} skott/s</p>`;
+        const T = TOWERS[tw.type], B = boosts(key);
+        html += head(T.icon, `${T.name} · nivå ${tw.lvl}${td.manual === key ? ' · 🎮 styrs av dig' : ''}`, where);
+        html += `<p>${T.desc}</p><p>Skada ${+(towerStat(tw, 'dmg') * B.dmg).toFixed(1)} · räckvidd ${+(towerStat(tw, 'range') * B.range).toFixed(1)} · ${+(towerStat(tw, 'rate') * B.rate).toFixed(2)} skott/s</p>`;
+        // kablar
+        const links = linksOf(key);
+        if (links.length) {
+          const help = [];
+          if (B.rate > 1) help.push('snabbare');
+          if (B.range > 1) help.push('längre räckvidd');
+          if (B.slow) help.push('bromsar');
+          if (B.splash) help.push('träffar fler');
+          if (B.dmg > 1 && td.manual !== key) help.push('mer skada');
+          html += `<p>🔌 Kopplad till: ${links.map((o) => `${TOWERS[td.towers[o].type].icon} <button class="link-x" data-unlink="${o}" aria-label="Ta bort kabel">✕</button>`).join(' ')}${help.length ? ` – ${help.join(', ')}` : ''}</p>`;
+        }
         const spent = T.cost.slice(0, tw.lvl).reduce((a, b) => a + b, 0);
         html += '<div class="td-actions">';
         if (tw.lvl < 3) html += `<button class="btn" data-up ${progress.points >= T.cost[tw.lvl] ? '' : 'disabled'}>Uppgradera · ${T.cost[tw.lvl]} p</button>`;
         else html += '<p class="spanel-note">Max nivå ✓</p>';
         html += `<button class="btn btn-ghost" data-sell>Sälj · +${Math.floor(spent / 2)} p</button></div>`;
+        html += '<div class="td-actions">';
+        html += linkFrom === key ? '<button class="btn btn-ghost" data-linkcancel>Avbryt kabeln</button>'
+          : `<button class="btn btn-ghost" data-link ${progress.points >= CABLE_COST ? '' : 'disabled'}>🔌 Dra kabel · ${CABLE_COST} p</button>`;
+        if (td.manual === key) html += '<button class="btn btn-ghost" data-manualoff>Släpp kontrollen</button>';
+        else if (atTower(key)) html += '<button class="btn" data-manual>🎮 Ta kontroll</button>';
+        else html += '<button class="btn btn-ghost" disabled>🎮 Åk hit för kontroll</button>';
+        html += '</div>';
+        if (linkFrom === key) html += `<p class="spanel-note">Tryck på ett annat byggt torn inom ${CABLE_MAX} rutor.</p>`;
+        if (td.manual === key) html += '<p class="spanel-note">Under vågen: tryck på kartan där tornet ska sikta. Tornet är 1,5 × så kraftfullt.</p>';
       } else if (garageHere()) {
         const gar = garageHere(), gp = garageXY(gar), G = progress.garage || { at: {}, sel: 'skate' };
         const parked = Object.entries(G.at || {}).filter(([, gid]) => gid === gar.id).map(([id]) => ({ moto: '🏍️ Krossmotorcykel', boat: '🚤 Amfibiebåt' })[id]);
@@ -474,7 +558,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
         const wet = isWater(sel.c, sel.r), town = TOWNS.find((tt) => tt.c === sel.c && tt.r === sel.r);
         html += head(wet ? '🌊' : '🗺️', where, `${town ? `${town.name} · ` : ''}${TERRAIN[t].name} · ${fmtDist(metersTo(key))} härifrån`)
           + `<p>${wet ? 'I vattnet kan du bygga sjötorn.' : 'Fyra torn får plats i varje ruta – tryck på en annan del av rutan för en annan plats.'}</p>`
-          + '<div class="shop">' + Object.entries(TOWERS).filter(([, T]) => !!T.sea === wet).map(([id, T]) =>
+          + '<div class="shop">' + Object.entries(TOWERS).filter(([, T]) => !!T.sea === wet && (!T.tele || hasTele())).map(([id, T]) =>
           `<button class="shop-item" data-buy="${id}" ${progress.points >= T.cost[0] ? '' : 'disabled'}>
             <span>${T.icon}</span><strong>${T.name}</strong><small>${T.cost[0]} p</small></button>`).join('') + '</div>';
       }
@@ -491,6 +575,21 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     });
     const commit = () => { saveProgress(progress); onChange && onChange(); renderPanel(); };
     panel.querySelector('[data-skate]')?.addEventListener('click', () => onSkate && onSkate());
+    panel.querySelector('[data-link]')?.addEventListener('click', () => { linkFrom = sel.key; renderPanel(); });
+    panel.querySelector('[data-linkcancel]')?.addEventListener('click', () => { linkFrom = null; renderPanel(); });
+    panel.querySelectorAll('[data-unlink]').forEach((b) => b.addEventListener('click', () => {
+      const o = b.dataset.unlink;
+      td.links = td.links.filter(([a, c]) => !((a === sel.key && c === o) || (a === o && c === sel.key)));
+      commit();
+    }));
+    panel.querySelector('[data-manual]')?.addEventListener('click', () => { td.manual = sel.key; aim = null; commit(); });
+    panel.querySelector('[data-manualoff]')?.addEventListener('click', () => { td.manual = null; aim = null; commit(); });
+    panel.querySelector('[data-teleport]')?.addEventListener('click', () => {
+      const tp = towerXY(sel.key);
+      td.px = tp.x; td.py = tp.y;
+      message = { won: true, text: '🌀 Du teleporterades!', noSkate: true };
+      commit();
+    });
     panel.querySelector('[data-gogarage]')?.addEventListener('click', (ev) => {
       const gar = GARAGES.find((gg) => gg.id === ev.currentTarget.dataset.gogarage), gp = garageXY(gar);
       onJourney && onJourney({ kind: 'garage', key: null, name: gar.name, x: gp.x * M_PER_CELL, z: gp.y * M_PER_CELL });
@@ -512,6 +611,8 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     panel.querySelector('[data-cancel]')?.addEventListener('click', () => {
       progress.points += TOWERS[towerAt(sel.key).type].cost[0];
       delete td.towers[sel.key];
+      td.links = td.links.filter(([a, b]) => a !== sel.key && b !== sel.key);
+      if (td.manual === sel.key) td.manual = null;
       commit();
     });
     panel.querySelector('[data-up]')?.addEventListener('click', () => {
@@ -525,6 +626,8 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       const tw = towerAt(sel.key), T = TOWERS[tw.type];
       progress.points += Math.floor(T.cost.slice(0, tw.lvl).reduce((a, b) => a + b, 0) / 2);
       delete td.towers[sel.key];
+      td.links = td.links.filter(([a, b]) => a !== sel.key && b !== sel.key);
+      if (td.manual === sel.key) td.manual = null;
       commit();
     });
     if (!visible || !run) draw();
@@ -567,7 +670,26 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       const c = Math.floor(fx), r = Math.floor(fy);
       if (inside(c, r)) {
         const q = (fx - c < 0.5 ? 0 : 1) + (fy - r < 0.5 ? 0 : 2);
-        sel = { c, r, q, key: `${cellName(c, r)}:${q}` }; message = null; renderPanel();
+        const key = `${cellName(c, r)}:${q}`;
+        // dra kabel: tryck på det andra tornet
+        if (linkFrom) {
+          const o = td.towers[key];
+          const dist = o ? Math.hypot(towerXY(key).x - towerXY(linkFrom).x, towerXY(key).y - towerXY(linkFrom).y) : 0;
+          if (o && o.built && key !== linkFrom && !TOWERS[o.type].tele && dist <= CABLE_MAX && progress.points >= CABLE_COST
+            && !td.links.some(([a, b]) => (a === key && b === linkFrom) || (a === linkFrom && b === key))) {
+            progress.points -= CABLE_COST;
+            td.links.push([linkFrom, key]);
+            message = { won: true, text: `🔌 Kabel dragen: ${TOWERS[td.towers[linkFrom].type].name} ↔ ${TOWERS[o.type].name}.`, noSkate: true };
+            saveProgress(progress); onChange && onChange();
+          } else message = { won: false, text: o && dist > CABLE_MAX ? `För långt – högst ${CABLE_MAX} rutor.` : 'Tryck på ett annat byggt torn.', noSkate: true };
+          linkFrom = null;
+          sel = { c, r, q, key }; renderPanel();
+          tap = null;
+          return;
+        }
+        // styrt torn under en våg: trycket blir siktet (om det inte är på ett torn)
+        if (td.manual && run && !td.towers[key]) { aim = { x: fx, y: fy }; tap = null; return; }
+        sel = { c, r, q, key }; message = null; renderPanel();
       }
     }
     tap = null;

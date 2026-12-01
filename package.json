@@ -1,6 +1,6 @@
 {
   "name": "spel",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "private": true,
   "description": "Mobilspel – webbapp (PWA) och Android-app med inbyggd uppdatering",
   "scripts": {
