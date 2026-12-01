@@ -17,8 +17,21 @@ export const LANES = {
   town: { u: 60, label: 'Staden' },
   coast: { u: 108, label: 'Kustvägen' },
   ridge: { u: 228, label: 'Krönet' },
+  forest: { u: 335, label: 'Skogen' },
+  farm: { u: 445, label: 'Ängarna' },
+  mountain: { u: 565, label: 'Fjället' },
 };
-const LANE_LIST = ['beach', 'town', 'coast', 'ridge'];
+const LANE_LIST = ['beach', 'town', 'coast', 'ridge', 'forest', 'farm', 'mountain'];
+
+// Vilken miljö hör ett u-värde (avstånd inåt land) till?
+export function regionAt(u) {
+  if (u < 30) return 'beach';
+  if (u < 175) return 'town';
+  if (u < 280) return 'ridge';
+  if (u < 390) return 'forest';
+  if (u < 500) return 'farm';
+  return 'mountain';
+}
 
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
@@ -37,7 +50,10 @@ export function createWorld(seed) {
     if (u < 30) return u * 0.06;
     const t = u - 30;
     const bumps = Math.sin(x * 0.031 + z * 0.013 + ph.h1) * Math.cos(z * 0.027 - x * 0.017 + ph.h2);
-    return 1.8 + 85 * (1 - Math.exp(-t / 115)) + 22 * Math.exp(-(((u - 235) / 70) ** 2)) + bumps * Math.min(1, t / 40) * (5 + t * 0.03);
+    // inåt land: skog och ängar på en högplatå, sedan fjället som reser sig
+    const mtn = smooth((u - 470) / 170);
+    return 1.8 + 85 * (1 - Math.exp(-t / 115)) + 22 * Math.exp(-(((u - 235) / 70) ** 2)) + 95 * mtn
+      + bumps * Math.min(1, t / 40) * (5 + Math.min(t, 300) * 0.03) * (1 + 2.5 * mtn);
   }
 
   // Samma landskap i GLSL (för havets djup, skum och grunt vatten)
@@ -191,7 +207,7 @@ export function createWorld(seed) {
     busy.delete(own);
     // tänkbara mål: filer man kan nå utan att korsa en upptagen fil
     const reachable = [];
-    for (let dir of [-1, 1]) for (let i = own + dir; i >= 0 && i < LANE_LIST.length; i += dir) {
+    for (let dir of [-1, 1]) for (let i = own + dir; i >= 0 && i < LANE_LIST.length && Math.abs(i - own) <= 2; i += dir) {
       if (busy.has(i)) break;
       reachable.push(i);
     }

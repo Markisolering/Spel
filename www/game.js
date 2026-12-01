@@ -8,7 +8,7 @@ import { outlineMaterial, addOutline } from './outline.js';
 import { createSky } from './sky.js';
 import { createRider } from './rider.js';
 import { createPost } from './post.js';
-import { createWorld, HW, FLAT, STEP, LANES } from './world.js';
+import { createWorld, HW, FLAT, STEP, LANES, regionAt } from './world.js';
 import { POINTS_PER_METER, loadProgress, saveProgress, effects } from './skills.js';
 import { createSkillTree } from './ui-skills.js';
 import { createWorldMap } from './ui-map.js';
@@ -120,13 +120,36 @@ const PAL = {
   sand: new THREE.Color('#f3e2b0'), wetSand: new THREE.Color('#d9c48e'),
   grassLight: new THREE.Color('#b4d457'), grass: new THREE.Color('#86b943'), grassDark: new THREE.Color('#4f8a2e'),
   dry: new THREE.Color('#c9cf6a'), verge: new THREE.Color('#a9c955'), town: new THREE.Color('#6d9c40'), yard: new THREE.Color('#ddd3a8'),
+  forest: new THREE.Color('#4f7f30'), forestDark: new THREE.Color('#3d6a28'),
+  rock: new THREE.Color('#9b968a'), rockDark: new THREE.Color('#7d786e'), snow: new THREE.Color('#f4f6f8'),
 };
+const FIELDS = ['#e3c85a', '#b9d65e', '#a8875a', '#8cc04a', '#d9b04a', '#c7d86a'].map((c) => new THREE.Color(c));
 const tmpC = new THREE.Color();
 
 function terrainColor(x, z, h, d, u) {
   if (h < 0.2) return tmpC.copy(PAL.wetSand);
   if (h < 1.9 || u < 28) return tmpC.copy(PAL.sand);
   if (d < FLAT + 1.5) return tmpC.copy(PAL.verge);
+  const region = regionAt(u);
+  if (region === 'mountain' || h > 140) {
+    // fjället: sten, gräsfläckar och snö på topparna
+    const n = 0.5 + 0.5 * Math.sin(x * 0.07 + Math.cos(z * 0.05) * 3) * Math.cos(z * 0.06 - x * 0.03);
+    tmpC.copy(PAL.rock).lerp(PAL.rockDark, n).lerp(PAL.grass, Math.max(0, 0.45 - (h - 110) / 80) * (1 - n));
+    if (h > 165 + n * 12) tmpC.copy(PAL.snow);
+    return tmpC;
+  }
+  if (region === 'farm') {
+    // åkrar i olika färger med plogfåror
+    const fx = Math.floor(x / 46), fz = Math.floor(z / 34);
+    const k = Math.abs((fx * 73856093) ^ (fz * 19349663)) % FIELDS.length;
+    tmpC.copy(FIELDS[k]);
+    if (Math.sin((k % 2 ? x : z) * 1.3) > 0.6) tmpC.multiplyScalar(0.9);
+    return tmpC;
+  }
+  if (region === 'forest') {
+    const n = 0.5 + 0.5 * Math.sin(x * 0.05 + z * 0.03) * Math.cos(z * 0.04);
+    return tmpC.copy(PAL.forest).lerp(PAL.forestDark, n);
+  }
   const n1 = 0.5 + 0.5 * Math.sin(x * 0.021 + Math.cos(z * 0.017) * 2.0) * Math.cos(z * 0.019 - x * 0.011);
   const n2 = 0.5 + 0.5 * Math.sin(x * 0.13 + Math.cos(z * 0.11) * 2.5) * Math.cos(z * 0.09 + x * 0.05);
   tmpC.copy(PAL.grassLight).lerp(PAL.grass, n1).lerp(PAL.grassDark, Math.max(0, n2 - 0.45) * 0.9);
@@ -252,7 +275,7 @@ function buildRoadMesh(p) {
 }
 
 // Vägvisare vid en delning
-const LANE_COLORS = { beach: '#d9a441', town: '#c8553a', coast: '#2f78c4', ridge: '#4f8a2e' };
+const LANE_COLORS = { beach: '#d9a441', town: '#c8553a', coast: '#2f78c4', ridge: '#4f8a2e', forest: '#2f5e2c', farm: '#b0812c', mountain: '#6b6f78' };
 const signPostMat = toon('#56636f');
 function makeSign(leaf, kids) {
   const g = new THREE.Group();
@@ -350,6 +373,14 @@ const roofGeo = new THREE.ConeGeometry(0.75, 1, 4, 1).rotateY(Math.PI / 4);
 const umbrellaGeo = new THREE.ConeGeometry(1, 0.5, 10, 1, true);
 const poleGeo = new THREE.CylinderGeometry(1, 1, 1, 6);
 const trunkGeo = new THREE.CylinderGeometry(0.6, 1, 1, 7);
+const coneGeo = new THREE.ConeGeometry(1, 1, 8);
+const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+const hayGeo = new THREE.CylinderGeometry(0.7, 0.7, 1.2, 12).rotateZ(Math.PI / 2);
+const gableGeo = (() => {
+  const sh = new THREE.Shape();
+  sh.moveTo(-0.5, -0.25); sh.lineTo(0.5, -0.25); sh.lineTo(0, 0.25); sh.closePath();
+  return new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false }).translate(0, 0, -0.5);
+})();
 const crownGeo = (() => {
   const g = new THREE.IcosahedronGeometry(1, 1);
   const p = g.attributes.position, n = g.attributes.normal;
@@ -380,6 +411,7 @@ const MAT = {
   pole: toon('#56636f'), lamp: toon('#3a444e'), rail: toon('#efece4'), hull: toon('#ffffff'),
   tuft: toon('#ffffff', { map: tuftTexture(), alphaTest: 0.5, side: THREE.DoubleSide }),
   umbrella: toon('#ffffff', { side: THREE.DoubleSide }), umbPole: toon('#f2f0ea'),
+  conifer: toon('#ffffff'), rock: toon('#ffffff'), hay: toon('#dcbc5c'), barn: toon('#ffffff'),
 };
 const CH = 200, TL = 170; // max antal vägavsnitt och markrutor samtidigt
 const pools = {
@@ -395,15 +427,23 @@ const pools = {
   cCrown: new Pool(crownGeo, MAT.crown, 18, CH, { outline: 0.025, shadow: true }),
   umbrella: new Pool(umbrellaGeo, MAT.umbrella, 3, CH, { outline: 0.02 }),
   umbPole: new Pool(poleGeo, MAT.umbPole, 3, CH),
+  cConifer: new Pool(coneGeo, MAT.conifer, 18, CH, { outline: 0.025, shadow: true }),
+  cRock: new Pool(rockGeo, MAT.rock, 6, CH, { outline: 0.03, mode: 'center', shadow: true }),
+  cHay: new Pool(hayGeo, MAT.hay, 3, CH, { outline: 0.02, mode: 'center' }),
   // i markrutorna
   tWall: new Pool(boxGeo, MAT.wall, 14, TL, { outline: 0.035, mode: 'center' }),
   tRoof: new Pool(roofGeo, MAT.roof, 14, TL, { outline: 0.035, mode: 'center' }),
   tTrunk: new Pool(trunkGeo, MAT.trunk, 3, TL, { outline: 0.03 }),
   tCrown: new Pool(crownGeo, MAT.crown, 27, TL, { outline: 0.025 }),
   hull: new Pool(boxGeo, MAT.hull, 1, TL, { outline: 0.03, mode: 'center' }),
+  tConifer: new Pool(coneGeo, MAT.conifer, 24, TL, { outline: 0.025 }),
+  tRock: new Pool(rockGeo, MAT.rock, 5, TL, { outline: 0.03, mode: 'center' }),
+  tHay: new Pool(hayGeo, MAT.hay, 5, TL, { outline: 0.02, mode: 'center' }),
+  barnWall: new Pool(boxGeo, MAT.barn, 1, TL, { outline: 0.035, mode: 'center' }),
+  barnRoof: new Pool(gableGeo, MAT.barn, 1, TL, { outline: 0.035, mode: 'center' }),
 };
-const CHUNK_POOLS = ['pole', 'lampHead', 'railPost', 'rail', 'tuft', 'cWall', 'cRoof', 'cTrunk', 'cCrown', 'umbrella', 'umbPole'];
-const TILE_POOLS = ['tWall', 'tRoof', 'tTrunk', 'tCrown', 'hull'];
+const CHUNK_POOLS = ['pole', 'lampHead', 'railPost', 'rail', 'tuft', 'cWall', 'cRoof', 'cTrunk', 'cCrown', 'umbrella', 'umbPole', 'cConifer', 'cRock', 'cHay'];
+const TILE_POOLS = ['tWall', 'tRoof', 'tTrunk', 'tCrown', 'hull', 'tConifer', 'tRock', 'tHay', 'barnWall', 'barnRoof'];
 
 const COLORS = (list) => list.map((c) => new THREE.Color(c));
 const WALLS = COLORS(['#f6f3ea', '#efe4cf', '#dde5ea', '#f5e2c7', '#d9cdb8', '#f3f0f5']);
@@ -411,6 +451,22 @@ const ROOFS = COLORS(['#2b8f8c', '#35a7a2', '#2f7fa8', '#d96a2b', '#c4532f', '#e
 const LEAVES = COLORS(['#3d7728', '#548f30', '#6fab3a', '#8ec64a', '#a7d258']);
 const TUFTS = COLORS(['#ffffff', '#e8f0d8', '#f5f0c8', '#d8e8c0']);
 const UMBRELLAS = COLORS(['#e5533d', '#f2b632', '#3f8fd8', '#ffffff', '#45b58f']);
+const NEEDLES = COLORS(['#2f5e2c', '#3a6d31', '#457a36', '#2a5228']);
+const ROCKS = COLORS(['#9a958b', '#878278', '#aba69b', '#767168']);
+const WOOD = new THREE.Color('#8a6a48'), BARN_RED = new THREE.Color('#b0382c'), BARN_ROOF = new THREE.Color('#3b3634');
+
+// gran: stam och tre koner
+function addConifer(trunkPool, conePool, x, z, sc, r, y = world.terrainH(x, z)) {
+  trunkPool.add(mat(x, y + 0.8 * sc, z, 0.22 * sc, 1.6 * sc, 0.22 * sc));
+  const col = NEEDLES[Math.floor(r() * NEEDLES.length)];
+  for (let i = 0; i < 3; i++) {
+    const w = (1.9 - i * 0.5) * sc, hh = (2.6 - i * 0.4) * sc;
+    conePool.add(mat(x, y + (1.6 + i * 1.5) * sc + hh / 2, z, w, hh, w, r() * 3), col);
+  }
+}
+function addRock(pool, x, z, sc, r, y = world.terrainH(x, z)) {
+  pool.add(mat(x, y + sc * 0.35, z, sc * (1 + r() * 0.6), sc * (0.6 + r() * 0.5), sc * (1 + r() * 0.5), r() * 6, r() * 0.5, r() * 0.5), ROCKS[Math.floor(r() * ROCKS.length)]);
+}
 
 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), eu = new THREE.Euler(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3();
 function mat(x, y, z, sx, sy, sz, ry = 0, rx = 0, rz = 0) {
@@ -461,10 +517,11 @@ function buildChunk(p, c) {
   };
   const nearFork = p.parent && p.parent.children.length > 1 && i0 * STEP < 70;
   const u = p.uAtS(i0 * STEP);
-  const laneNow = Math.abs(u - LANES.town.u) < 12 ? 'town' : Math.abs(u - LANES.ridge.u) < 25 ? 'ridge' : u < 30 ? 'beach' : 'coast';
+  const region = regionAt(u);
+  const laneNow = region === 'town' ? (Math.abs(u - LANES.town.u) < 12 ? 'town' : 'coast') : region;
 
   // lyktstolpe på vänster sida med arm ut över vägen
-  if (p.curbL[i0] && !nearFork && laneNow !== 'beach') {
+  if (p.curbL[i0] && !nearFork && (laneNow === 'town' || laneNow === 'coast' || laneNow === 'ridge')) {
     const a = at(i0, -HW - 0.9);
     pools.pole.add(mat(a.x, a.y + 3.6, a.z, 0.16, 7.2, 0.16, a.h, 0, -0.04));
     const b = at(i0, -HW - 0.15);
@@ -527,6 +584,53 @@ function buildChunk(p, c) {
     addTree(pools.cTrunk, pools.cCrown, a.x, a.z, 1 + r() * 0.4, r);
   }
 
+  // skogen: granar tätt längs vägen
+  if (laneNow === 'forest') {
+    for (let k = 0; k < 6; k++) {
+      const i = i0 + Math.floor(r() * (i1 - i0 + 1));
+      const a = at(i, (r() < 0.5 ? -1 : 1) * (FLAT + 1.5 + r() * 16));
+      if (!clearOfRoads(a.x, a.z, FLAT + 1, p)) continue;
+      addConifer(pools.cTrunk, pools.cConifer, a.x, a.z, 0.9 + r() * 0.6, r);
+    }
+  }
+  // ängarna: trästaket längs vägen och höbalar
+  if (laneNow === 'farm') {
+    for (const side of [-1, 1]) {
+      for (let i = i0; i <= i1; i += 2) {
+        if (!(side < 0 ? p.curbL[i] : p.curbR[i])) continue;
+        const a = at(i, side * (HW + 1.6));
+        pools.railPost.add(mat(a.x, a.y + 0.45, a.z, 0.12, 0.9, 0.12), WOOD);
+        if (i + 2 <= i1) {
+          const b = at(i + 2, side * (HW + 1.6));
+          const seg = Math.hypot(b.x - a.x, b.z - a.z), ry = Math.atan2(a.x - b.x, a.z - b.z), pitch = Math.atan2(b.y - a.y, seg);
+          pools.rail.add(mat((a.x + b.x) / 2, (a.y + b.y) / 2 + 0.75, (a.z + b.z) / 2, 0.08, 0.1, seg, ry, pitch), WOOD);
+          pools.rail.add(mat((a.x + b.x) / 2, (a.y + b.y) / 2 + 0.4, (a.z + b.z) / 2, 0.08, 0.1, seg, ry, pitch), WOOD);
+        }
+      }
+    }
+    for (let k = 0; k < 3; k++) {
+      if (r() < 0.4) continue;
+      const i = i0 + Math.floor(r() * (i1 - i0 + 1));
+      const a = at(i, (r() < 0.5 ? -1 : 1) * (FLAT + 3 + r() * 14));
+      if (!clearOfRoads(a.x, a.z, FLAT + 1, p)) continue;
+      pools.cHay.add(mat(a.x, world.terrainH(a.x, a.z) + 0.65, a.z, 1, 1, 1, r() * 3));
+    }
+  }
+  // fjället: stenblock och enstaka granar
+  if (laneNow === 'mountain') {
+    for (let k = 0; k < 5; k++) {
+      const i = i0 + Math.floor(r() * (i1 - i0 + 1));
+      const a = at(i, (r() < 0.5 ? -1 : 1) * (FLAT + 1 + r() * 18));
+      if (!clearOfRoads(a.x, a.z, FLAT + 0.5, p)) continue;
+      addRock(pools.cRock, a.x, a.z, 0.6 + r() * 1.6, r);
+    }
+    if (r() < 0.5) {
+      const i = i0 + Math.floor(r() * (i1 - i0 + 1));
+      const a = at(i, (r() < 0.5 ? -1 : 1) * (FLAT + 3 + r() * 10));
+      if (clearOfRoads(a.x, a.z, FLAT + 1, p)) addConifer(pools.cTrunk, pools.cConifer, a.x, a.z, 0.7 + r() * 0.4, r);
+    }
+  }
+
   // parasoll på stranden
   if (laneNow === 'beach') {
     for (let k = 0; k < 3; k++) {
@@ -575,7 +679,38 @@ function buildTile(ti, tj) {
       }
     }
   }
-  const nTrees = u > 160 ? 3 : u > 30 ? (r() < 0.5 ? 1 : 0) : 0;
+  const region = regionAt(u);
+  if (region === 'forest' || region === 'mountain') {
+    // skog: många granar; fjäll: stenar och glesa granar
+    const n = region === 'forest' ? 8 : 2;
+    for (let k = 0; k < n; k++) {
+      const x = ti * TILE + r() * TILE, z = tj * TILE + r() * TILE;
+      if (!clearOfRoads(x, z, FLAT + 3)) continue;
+      const y = world.terrainH(x, z);
+      if (y < 150) addConifer(pools.tTrunk, pools.tConifer, x, z, 0.9 + r() * 0.8, r, y);
+    }
+    if (region === 'mountain') for (let k = 0; k < 5; k++) {
+      const x = ti * TILE + r() * TILE, z = tj * TILE + r() * TILE;
+      if (clearOfRoads(x, z, FLAT + 3)) addRock(pools.tRock, x, z, 1 + r() * 3, r);
+    }
+  }
+  if (region === 'farm') {
+    // ladugård och höbalar
+    if (r() < 0.45) {
+      const x = ti * TILE + 10 + r() * (TILE - 20), z = tj * TILE + 10 + r() * (TILE - 20);
+      if (clearOfRoads(x, z, FLAT + 12)) {
+        const y = world.terrainH(x, z), ry = Math.round(r()) * Math.PI / 2 + (r() - 0.5) * 0.3;
+        pools.barnWall.add(mat(x, y + 2.2, z, 9, 6.4, 13, ry), BARN_RED);
+        pools.barnRoof.add(mat(x, y + 5.4 + 2.2, z, 10, 8.8, 14, ry), BARN_ROOF);
+      }
+    }
+    for (let k = 0; k < 5; k++) {
+      const x = ti * TILE + r() * TILE, z = tj * TILE + r() * TILE;
+      if (r() < 0.5 || !clearOfRoads(x, z, FLAT + 3)) continue;
+      pools.tHay.add(mat(x, world.terrainH(x, z) + 0.65, z, 1, 1, 1, r() * 3));
+    }
+  }
+  const nTrees = region === 'ridge' ? 3 : region === 'farm' ? (r() < 0.4 ? 1 : 0) : u > 30 && u < 175 ? (r() < 0.5 ? 1 : 0) : 0;
   for (let k = 0; k < nTrees; k++) {
     const x = ti * TILE + r() * TILE, z = tj * TILE + r() * TILE;
     if (world.uAt(x, z) < 32 || !clearOfRoads(x, z, FLAT + 4)) continue;
@@ -717,6 +852,7 @@ const hud = {
   road: document.getElementById('hudRoad'),
   msg: document.getElementById('hudMsg'),
   hint: document.getElementById('hint'),
+  goal: document.getElementById('hudGoal'),
 };
 let msgTimer = 0;
 function flash(text, secs = 1.5) {
@@ -803,6 +939,9 @@ function step(dt) {
     }
   }
   state.speed = Math.max(0, Math.min(CFG.maxSpeed, state.speed));
+
+  // framme vid tornet?
+  if (journey && state.distance >= journey.goal) { endRun(false, true); return; }
 
   // farten slut? då är rundan över (lite längre väntan om man har skjut kvar)
   if (state.grounded && state.speed < 0.4) {
@@ -966,7 +1105,9 @@ function resetRun() {
   for (let i = 0; i < 60 && updateProps(20) > 0; i++);
 }
 
-function startRun() {
+let journey = null; // { goal, name } när man åker mot en byggplats på kartan
+function startRun(opts = {}) {
+  journey = opts.journey || null;
   if (!freshWorld) resetRun();
   freshWorld = false;
   perks = effects(progress);
@@ -975,6 +1116,7 @@ function startRun() {
     kicksLeft: perks.kicks, kickT: 0, lowTime: 0, kickHinted: false,
   });
   updateKickButton();
+  if (hud.goal) hud.goal.hidden = !journey;
   if (hud.hint) { hud.hint.classList.remove('fade'); setTimeout(() => hud.hint.classList.add('fade'), 5000); }
   mode = 'play';
   last = performance.now();
@@ -984,7 +1126,7 @@ function startRun() {
 function pauseGame() { if (mode === 'play') { mode = 'pause'; show('pause'); } }
 function resumeGame() { mode = 'play'; last = performance.now(); show('play'); }
 
-function endRun(quit) {
+function endRun(quit, arrived = false) {
   if (mode !== 'play' && mode !== 'pause') return;
   const meters = Math.floor(state.distance);
   const gain = Math.floor(meters * POINTS_PER_METER * perks.pointsFactor);
@@ -993,6 +1135,16 @@ function endRun(quit) {
   if (meters > progress.best) progress.best = meters;
   saveProgress(progress);
   $('overTitle').textContent = quit ? 'Rundan avslutad' : 'Farten tog slut!';
+  $('overJourney').hidden = !journey;
+  $('btnOverMap').className = journey ? 'btn' : 'btn btn-ghost';
+  if (journey) {
+    const res = worldMap.journeyResult(meters, arrived);
+    $('overTitle').textContent = arrived ? 'Framme vid tornet!' : quit ? 'Resan avbröts' : 'Farten tog slut!';
+    $('overJourney').textContent = arrived
+      ? `${journey.name} är byggt. Du står nu vid tornet.`
+      : `${res ? res.left : 0} m kvar till tornet. Medan du var på väg kommer en våg – nästa gång fortsätter du från där du kom.`;
+    journey = null;
+  }
   $('overDist').textContent = `${meters} m`;
   $('overGain').textContent = gain;
   $('overPoints').textContent = progress.points;
@@ -1016,10 +1168,11 @@ const worldMap = createWorldMap({
   scroller: $('mapScroll'), panel: $('mapPanel'), bar: $('tdBar'), progress,
   onChange: () => { $('mapPoints').textContent = progress.points; },
   onSkate: () => startRun(),
+  onJourney: (goal, name) => startRun({ journey: { goal, name } }),
 });
 
-$('btnStart').addEventListener('click', startRun);
-$('btnAgain').addEventListener('click', startRun);
+$('btnStart').addEventListener('click', () => startRun());
+$('btnAgain').addEventListener('click', () => startRun());
 $('btnSkills').addEventListener('click', () => { skillsReturn = 'menu'; show('skills'); });
 $('btnOverSkills').addEventListener('click', () => { skillsReturn = 'over'; show('skills'); });
 $('btnSkillsBack').addEventListener('click', () => show(skillsReturn));
@@ -1076,6 +1229,7 @@ function frame(now) {
       if (hud.dist) hud.dist.textContent = `${m} m`;
       if (hud.speed) hud.speed.textContent = `${Math.round(state.speed * 3.6)} km/h`;
       if (hud.road) hud.road.textContent = LANES[curPiece.lane].label;
+      if (journey && hud.goal) hud.goal.textContent = `🚧 ${Math.max(0, Math.ceil(journey.goal - state.distance))} m kvar till tornet`;
     }
     if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0 && hud.msg) hud.msg.hidden = true; }
   }

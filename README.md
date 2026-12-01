@@ -10,7 +10,11 @@ När farten tar slut är rundan över och sträckan blir poäng (1 poäng per 10
 **färdighetsträdet** (`www/skills.js`, ritas av `www/ui-skills.js`): Försiktiga skjut → Bättre hjul → tre grenar
 (Kraft, Luft, Teknik). Poängen används också på **världskartan** (`www/ui-map.js`), som är ett tower defence: dimvättar kliver
 i land och går längs stigen mot Hemmet. Köp och uppgradera torn (Slangbella, Vattenkanon, Fyrtorn,
-Fyrverkeri) och åk skateboard mellan vågorna för att tjäna fler poäng. I Inställningar → Utvecklare finns ett utvecklarläge för att testa färdigheter fritt.
+Fyrverkeri) och åk skateboard mellan vågorna för att tjäna fler poäng. Ett köpt torn blir en byggplats:
+man måste åka dit med skateboarden (ca 50 m per ruta) för att det ska byggas. Hinner man inte fram
+kommer en våg, och nästa försök fortsätter från där man kom. Kartan går att zooma (nyp eller − +).
+
+I skejtdelen finns förutom kusten även inlandet: **Skogen**, **Ängarna** och **Fjället**. I Inställningar → Utvecklare finns ett utvecklarläge för att testa färdigheter fritt.
 
 **Styrning:** ◀ ▶ eller svep åt sidan för att svänga, tryck på skärmen eller *Hoppa* för att hoppa, *Skjut* (eller ↓) för att sparka fart.
 På dator: piltangenter/A D och mellanslag.
