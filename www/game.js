@@ -9,9 +9,11 @@ import { createSky } from './sky.js';
 import { createRider } from './rider.js';
 import { createPost } from './post.js';
 import { createWorld, HW, BIG_HW, FLAT, STEP, REGION_LABEL, regionAt, baseH, makeDepthTexture, HOME } from './world.js';
-import { M_PER_CELL, parseCell, COLS, ROWS } from './mapdata.js';
+import { M_PER_CELL, parseCell, COLS, ROWS, PATH } from './mapdata.js';
 import { fmtDist } from './ui-map.js';
-import { POINTS_PER_METER, loadProgress, saveProgress, effects } from './skills.js';
+import { loadRoadStore } from './roads.js';
+let roadStore = null;
+import { POINTS_PER_METER, loadProgress, saveProgress, effects, weaponOf } from './skills.js';
 import { createSkillTree } from './ui-skills.js';
 import { createWorldMap } from './ui-map.js';
 
@@ -283,21 +285,32 @@ function buildRoadMesh(p) {
 // Vägvisare vid en delning: pilar och vad man kommer till
 const REGION_COLORS = { beach: '#d9a441', grass: '#5d9a32', forest: '#2f5e2c', hills: '#8a8f3a', mountain: '#6b6f78', peak: '#8f96a3', village: '#c8553a', sea: '#2f78c4', deep: '#2f78c4', big: '#9a6b3a' };
 const signPostMat = toon('#56636f');
-const arrowOf = (k) => (k.offset > 0.2 ? '←' : k.offset < -0.2 ? '→' : '↑');
-const destOf = (k) => regionAt(k.X[k.N - 1], k.Z[k.N - 1]);
-function makeSign(leaf, kids) {
+// beskriv vägval från en ändpunkt: pil (vänster/rakt/höger) och vart vägen leder
+function describeOptions(refHeading, opts) {
+  return opts.map((c) => {
+    const q = c.q, f = c.idx + c.dir * 30, i = Math.max(0, Math.min(q.N - 1, Math.round(f)));
+    const ex = q.X[Math.round(c.idx)], ez = q.Z[Math.round(c.idx)];
+    const rel = wrapA(bearingTo(ex, ez, q.X[i], q.Z[i]) - refHeading);
+    const arrow = rel > 0.25 ? '←' : rel < -0.25 ? '→' : '↑';
+    const far = c.dir > 0 ? q.N - 1 : 0, farBig = c.dir > 0 ? q.bigE : q.bigS;
+    const reg = q.big || (farBig !== null && farBig !== undefined) ? 'big' : regionAt(q.X[far], q.Z[far]);
+    return { arrow, reg, label: REGION_LABEL[reg], rel };
+  }).sort((a, b) => b.rel - a.rel);
+}
+const optText = (o) => (o.arrow === '→' ? `${o.label} →` : `${o.arrow} ${o.label}`);
+function makeSign(leaf, kids, atEnd = true) {
   const g = new THREE.Group();
-  const i = Math.max(0, leaf.N - 10), h = leaf.HD[i], o = HW + 2.2;
+  const i = atEnd ? Math.max(0, leaf.N - 10) : Math.min(leaf.N - 1, 9);
+  const h = leaf.HD[i] + (atEnd ? 0 : Math.PI), o = HW + 2.2;
   g.position.set(leaf.X[i] + Math.cos(h) * o, leaf.Y[i], leaf.Z[i] - Math.sin(h) * o);
   g.rotation.y = h;
   const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 4.4, 0.18), signPostMat);
   post.position.y = 2.2;
   addOutline(post, 0.02, 'normal');
   g.add(post);
-  const sorted = [...kids].sort((a, b) => b.offset - a.offset);
-  sorted.forEach((k, n) => {
-    const arrow = arrowOf(k), reg = destOf(k), label = REGION_LABEL[reg];
-    const text = arrow === '→' ? `${label} →` : `${arrow} ${label}`;
+  const infos = describeOptions(h, kids.map((k) => ({ q: k, idx: 0, dir: 1 })));
+  infos.forEach((info, n) => {
+    const { arrow, reg } = info, text = optText(info);
     const c = makeCanvas(512, 128), x = c.getContext('2d');
     x.fillStyle = REGION_COLORS[reg] || '#2f78c4'; x.fillRect(0, 0, 512, 128);
     x.strokeStyle = '#f4efe2'; x.lineWidth = 10; x.strokeRect(8, 8, 496, 112);
@@ -752,11 +765,13 @@ function disposePiece(p) {
   for (const k of [...chunks.keys()]) if (chunks.get(k).p === p) freeChunk(k);
 }
 function hookWorld() {
-  world.net.onSpawn = (leaf, kids) => {
+  world.net.onSpawn = (leaf, kids, atEnd) => {
     for (const k of kids) buildRoadMesh(k);
-    if (leaf && kids.length > 1) makeSign(leaf, kids);
+    if (leaf && kids.length > 1) makeSign(leaf, kids, atEnd);
     farDirty = true;
   };
+  // sparade vägar som laddas in när man kommer nära
+  world.net.onLoad = (p) => { buildRoadMesh(p); farDirty = true; };
   for (const p of world.pieces) buildRoadMesh(p);
 }
 
@@ -765,15 +780,18 @@ const towerGroup = new THREE.Group();
 scene.add(towerGroup);
 const stoneMat = toon('#cfc6b4'), roofMatT = toon('#c4532f'), woodMat = toon('#9a7550'), flagMat = toon('#ff8a1f', { side: THREE.DoubleSide });
 const beaconMat = new THREE.MeshBasicMaterial({ color: '#ffb02e', transparent: true, opacity: 0.6, depthWrite: false, fog: false, blending: THREE.AdditiveBlending });
-function buildTowers(targetKey) {
+let arrivalTower = null;
+function buildTowers(targetKey, builtNow = null) {
   for (const c of [...towerGroup.children]) towerGroup.remove(c);
+  arrivalTower = null;
   const towers = (progress.td && progress.td.towers) || {};
   for (const [key, t] of Object.entries(towers)) {
     const { c, r } = parseCell(key);
     const x = (c + 0.5) * M_PER_CELL, z = (r + 0.5) * M_PER_CELL, y = Math.max(1, baseH(x, z));
     const g = new THREE.Group();
     g.position.set(x, y, z);
-    if (t.built) {
+    if (t.built || key === builtNow) {
+      if (key === builtNow) { arrivalTower = g; g.scale.y = 0.05; }
       const body = new THREE.Mesh(new THREE.CylinderGeometry(3, 3.6, 16, 12), stoneMat); body.position.y = 8; addOutline(body, 0.05);
       const roof = new THREE.Mesh(new THREE.ConeGeometry(4.2, 6, 12), roofMatT); roof.position.y = 19; addOutline(roof, 0.05);
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 5, 6), woodMat); pole.position.y = 24;
@@ -788,7 +806,7 @@ function buildTowers(targetKey) {
         const ring = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.3, 6.6), woodMat); ring.position.y = yy; addOutline(ring, 0.03, 'center'); g.add(ring);
       }
     }
-    if (key === targetKey) {
+    if (key === targetKey && key !== builtNow) {
       const beam = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 400, 16, 1, true), beaconMat);
       beam.position.y = 200;
       g.add(beam);
@@ -815,7 +833,8 @@ function startPos() {
   const td = progress.td;
   return td && td.posV === 2 ? { x: td.px * M_PER_CELL, z: td.py * M_PER_CELL } : { x: (COLS / 2) * M_PER_CELL, z: (ROWS / 2) * M_PER_CELL };
 }
-world = createWorld({ seed: SEED, start: startPos(), heading: 0 });
+roadStore = loadRoadStore();
+world = createWorld({ seed: SEED, start: startPos(), heading: 0, store: roadStore });
 hookWorld();
 const S0 = world.roadHere({});
 const state = {
@@ -847,13 +866,15 @@ btnKick && btnKick.addEventListener('pointerdown', (ev) => { ev.preventDefault()
 window.addEventListener('keydown', (ev) => {
   if (ev.code === 'ArrowLeft' || ev.code === 'KeyA') input.keyL = true;
   else if (ev.code === 'ArrowRight' || ev.code === 'KeyD') input.keyR = true;
-  else if (ev.code === 'Space' || ev.code === 'ArrowUp' || ev.code === 'KeyW') { input.jumpQueued = true; ev.preventDefault(); }
+  else if (ev.code === 'Space' || ev.code === 'ArrowUp' || ev.code === 'KeyW') { if (fight) input.shootKey = true; else input.jumpQueued = true; ev.preventDefault(); }
+  else if (ev.code === 'KeyF') startFight();
   else if (ev.code === 'ArrowDown' || ev.code === 'KeyS') { input.kickQueued = true; ev.preventDefault(); }
   else if (ev.code === 'Escape' && mode === 'play') pauseGame();
 });
 window.addEventListener('keyup', (ev) => {
   if (ev.code === 'ArrowLeft' || ev.code === 'KeyA') input.keyL = false;
   else if (ev.code === 'ArrowRight' || ev.code === 'KeyD') input.keyR = false;
+  else if (ev.code === 'Space' || ev.code === 'ArrowUp' || ev.code === 'KeyW') input.shootKey = false;
 });
 
 let touch = null;
@@ -863,6 +884,13 @@ canvas.addEventListener('pointerdown', (ev) => {
 });
 canvas.addEventListener('pointermove', (ev) => {
   if (!touch || ev.pointerId !== touch.id) return;
+  if (fight) {
+    // i striden: dra för att sikta
+    fight.yaw -= (ev.clientX - (touch.lx ?? touch.x)) * 0.006;
+    fight.pitch = Math.max(-0.45, Math.min(0.5, fight.pitch - (ev.clientY - (touch.ly ?? touch.y)) * 0.004));
+    touch.lx = ev.clientX; touch.ly = ev.clientY;
+    return;
+  }
   const dx = ev.clientX - touch.x, dy = ev.clientY - touch.y;
   input.drag = Math.max(-1, Math.min(1, dx / 70));
   if (!touch.jumped && dy < -60 && Math.abs(dy) > Math.abs(dx)) { input.jumpQueued = true; touch.jumped = true; }
@@ -870,7 +898,7 @@ canvas.addEventListener('pointermove', (ev) => {
 const endTouch = (ev) => {
   if (!touch || ev.pointerId !== touch.id) return;
   const moved = Math.hypot(ev.clientX - touch.x, ev.clientY - touch.y);
-  if (!touch.jumped && moved < 15 && performance.now() - touch.t < 250) input.jumpQueued = true;
+  if (!fight && !touch.jumped && moved < 15 && performance.now() - touch.t < 250) input.jumpQueued = true;
   touch = null;
   input.drag = 0;
 };
@@ -901,6 +929,7 @@ setTimeout(() => hud.hint && hud.hint.classList.add('fade'), 5000);
 //  Fysik
 // ============================================================
 const RS = {}, RA = {};
+let wasOnBig = false;
 
 function step(dt) {
   let steer = (input.right || input.keyR ? 1 : 0) - (input.left || input.keyL ? 1 : 0) + input.drag;
@@ -975,12 +1004,12 @@ function step(dt) {
   state.speed = Math.max(0, Math.min(CFG.maxSpeed, state.speed));
 
   // framme vid tornet?
-  if (journey && Math.hypot(journey.x - state.x, journey.z - state.z) < ARRIVE) { endRun(false, true); return; }
+  if (journey && !arrival && Math.hypot(journey.x - state.x, journey.z - state.z) < ARRIVE) { startArrival(); return; }
 
   // farten slut? då är rundan över (lite längre väntan om man har skjut kvar)
   if (state.grounded && state.speed < 0.4) {
     state.lowTime += dt;
-    if (state.kicksLeft > 0 && !state.kickHinted) { state.kickHinted = true; flash('Tryck Skjut för att få fart!', 2); }
+    if (state.kicksLeft > 0 && !state.kickHinted) { state.kickHinted = true; flash('Tryck Sparka för att få fart!', 2); }
     if (state.lowTime > (state.kicksLeft > 0 ? 3 : 1.2)) { endRun(false); return; }
   } else state.lowTime = 0;
   if (state.speed > 3) state.kickHinted = false;
@@ -989,11 +1018,13 @@ function step(dt) {
   const fork = world.nextFork();
   if (fork && fork.dist < 170 && !world.net.forkNotified.has(fork.piece.id)) {
     world.net.forkNotified.add(fork.piece.id);
-    const opts = [...fork.piece.children].sort((a, b) => b.offset - a.offset).map((k) => {
-      const arrow = arrowOf(k), lbl = REGION_LABEL[destOf(k)];
-      return arrow === '→' ? `${lbl} →` : `${arrow} ${lbl}`;
-    });
-    flash(`Vägen delar sig!\n${opts.join('\n')}`, 3);
+    const opts = describeOptions(RS.heading, fork.options).map(optText);
+    flash(`Vägen delar sig!\n${[...new Set(opts)].join('\n')}`, 3);
+  }
+  // ut på stora vägen?
+  if (world.net.onBig !== wasOnBig) {
+    wasOnBig = world.net.onBig;
+    if (wasOnBig) flash('Du är på Stora vägen!\nHär går vättarna mot Hemmet.', 2.5);
   }
 
   animateRider(dt, steer);
@@ -1024,6 +1055,336 @@ function animateRider(dt, steer) {
   r.tail.rotation.x = 0.12 * sp + Math.sin(t * 14) * 0.05 * sp;
   r.tail.scale.z = 0.24 + Math.sin(t * 11) * 0.015 * sp;
   r.hairTufts.forEach((h, i) => { h.rotation.x = 1.9 - sp * 0.3 + Math.sin(t * 13 + i) * 0.12 * sp; });
+}
+
+// ============================================================
+//  Strid: stanna vid Stora vägen och skjut på vättarna.
+//  En vätte på kartan = 15 vättar här. Tornen gör sitt som vanligt (syns om man står nära).
+// ============================================================
+const V3 = {
+  fog: { hp: 1.6, speed: 2.2, dps: 5, scale: 1, color: '#eef3fa' },
+  fast: { hp: 1, speed: 3.6, dps: 4, scale: 0.8, color: '#ffffff' },
+  heavy: { hp: 5, speed: 1.5, dps: 10, scale: 1.4, color: '#b9c3d6' },
+  boss: { hp: 25, speed: 1.2, dps: 25, scale: 2.4, color: '#6f7d99' },
+};
+const PER_ENEMY = 15;
+const vatteGeo = new THREE.LatheGeometry([[0, 1.75], [0.3, 1.7], [0.48, 1.5], [0.55, 1.1], [0.6, 0.6], [0.72, 0.12], [0.5, 0.0]].map(([x, y]) => new THREE.Vector2(x, y)), 14);
+const VMAX = 260;
+const vBody = new THREE.InstancedMesh(vatteGeo, toon('#ffffff'), VMAX);
+const vOutline = new THREE.InstancedMesh(vatteGeo, outlineMaterial(0.025, '#1d2a3a'), VMAX);
+vOutline.instanceMatrix = vBody.instanceMatrix;
+const vEyes = new THREE.InstancedMesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: '#1d2433' }), VMAX * 2);
+const shotMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), toon('#ffffff'), 80);
+for (const m of [vBody, vOutline, vEyes, shotMesh]) { m.count = 0; m.frustumCulled = false; scene.add(m); }
+vBody.setColorAt(0, WHITE); shotMesh.setColorAt(0, WHITE);
+const fxGroup = new THREE.Group();
+scene.add(fxGroup);
+
+let fight = null;
+let arrival = null;
+const fightUI = {
+  btn: document.getElementById('btnFight'), hud: document.getElementById('fightHud'), hp: document.getElementById('fightHp'),
+  hpText: document.getElementById('fightHpText'), info: document.getElementById('fightInfo'), cross: document.getElementById('crosshair'),
+  shoot: document.getElementById('btnShoot'), end: document.getElementById('btnEndFight'),
+};
+fightUI.btn.addEventListener('click', () => startFight());
+fightUI.end.addEventListener('click', () => endFight('quit'));
+const shootOn = (ev) => { ev.preventDefault(); if (fight) fight.shoot = true; fightUI.shoot.classList.add('down'); };
+const shootOff = () => { if (fight) fight.shoot = false; fightUI.shoot.classList.remove('down'); };
+fightUI.shoot.addEventListener('pointerdown', shootOn);
+for (const e of ['pointerup', 'pointercancel', 'pointerleave']) fightUI.shoot.addEventListener(e, shootOff);
+
+// kameran i striden: över axeln, i siktets riktning
+function updateFightCamera(dt) {
+  const f = fight, P = playerPos(PP);
+  const fx_ = -Math.sin(f.yaw), fz_ = -Math.cos(f.yaw), rx = Math.cos(f.yaw), rz = -Math.sin(f.yaw);
+  const target = new THREE.Vector3(P.x - fx_ * 3.4 + rx * 0.8, P.y + 2.1, P.z - fz_ * 3.4 + rz * 0.8);
+  camera.position.lerp(target, Math.min(1, dt * 10));
+  camLook.set(P.x + fx_ * 30 * Math.cos(f.pitch) + rx * 0.8, P.y + 1.6 + Math.sin(f.pitch) * 30, P.z + fz_ * 30 * Math.cos(f.pitch) + rz * 0.8);
+  camera.lookAt(camLook);
+  camHeading = f.yaw;
+  const baseFov = camera.aspect < 1 ? 70 : 58;
+  camera.fov += (baseFov - camera.fov) * Math.min(1, dt * 3);
+  camera.updateProjectionMatrix();
+}
+
+function bigPoint(i, lat, out = {}) {
+  const big = world.big, f = Math.max(0, Math.min(big.N - 1.001, i));
+  big.sample(f, out);
+  out.x += Math.cos(out.heading) * lat; out.z -= Math.sin(out.heading) * lat;
+  return out;
+}
+const pathDOf = (bi) => PATH.seg[1] + (bi / (world.big.N - 1)) * (PATH.len - PATH.seg[1]);
+
+function startFight() {
+  if (mode !== 'play' || fight || arrival) return;
+  const bi = world.bigIndexNear(state.x, state.z, 60);
+  if (bi === null) return;
+  const big = world.big, h = big.HD[bi];
+  const lat = Math.max(-(BIG_HW + 12), Math.min(BIG_HW + 12, (state.x - big.X[bi]) * Math.cos(h) - (state.z - big.Z[bi]) * Math.sin(h)));
+  fight = {
+    bi, lat, hp: 100, max: 100, vattar: [], groups: [], pending: [], lastRelease: -99, shots: [], kills: 0, cd: 0, t: 0,
+    yaw: h + Math.PI, pitch: -0.04, weapon: weaponOf(progress), shoot: false, msgShown: false,
+  };
+  state.speed = 0;
+  worldMap.fight.begin(pathDOf(bi), spawnGroup);
+  document.body.classList.add('fighting');
+  fightUI.hud.hidden = false; fightUI.cross.hidden = false; fightUI.shoot.hidden = false; fightUI.btn.hidden = true;
+  if (hud.hint) hud.hint.classList.add('fade');
+  flash(`Vättarna kommer!\nDra för att sikta, tryck Skjut.\n${fight.weapon.icon} ${fight.weapon.name}`, 3);
+}
+
+// en vätte på kartan har nått min plats: 15 vättar dyker upp längre upp på vägen
+function spawnGroup(e) {
+  if (!fight) return;
+  // en grupp i taget (nästa släpps när de flesta i förra är borta), annars blir det övermäktigt
+  fight.pending.push(e);
+}
+function releaseGroup(e) {
+  const T = V3[e.type] || V3.fog, mul = Math.sqrt(worldMap.fight.run ? worldMap.fight.run.mul : 1);
+  const g = { e, alive: 0, done: 0 };
+  fight.groups.push(g);
+  for (let k = 0; k < PER_ENEMY; k++) {
+    const i = fight.bi - 30 - k * 1.5 - Math.random() * 3;
+    const lat = (Math.random() * 2 - 1) * (BIG_HW - 0.8);
+    const p = bigPoint(i, lat);
+    fight.vattar.push({ g, type: e.type, T, i, lat, x: p.x, z: p.z, y: p.y, hp: T.hp * mul, alive: true, bob: Math.random() * 6 });
+    g.alive++;
+  }
+}
+
+function killVatte(v, byTower = false) {
+  if (!v.alive) return;
+  v.alive = false;
+  v.g.alive--; v.g.done++;
+  if (!byTower) {
+    fight.kills++;
+    // en av femton: kartans vätte tar motsvarande skada
+    if (v.g.e && v.g.e.hp > 0) v.g.e.hp -= v.g.e.max / PER_ENEMY + 1e-6;
+  }
+  fx('poof', v.x, v.y + 1, v.z);
+}
+
+function fx(kind, x, y, z, x2, y2, z2) {
+  const t = kind === 'tracer' ? 0.25 : 0.4;
+  let obj;
+  if (kind === 'tracer') {
+    obj = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, y, z), new THREE.Vector3(x2, y2, z2)]), new THREE.LineBasicMaterial({ color: '#ffd23f' }));
+  } else {
+    obj = new THREE.Mesh(new THREE.SphereGeometry(kind === 'boom' ? 1 : 0.6, 10, 8), new THREE.MeshBasicMaterial({ color: kind === 'boom' ? '#ff9a3a' : '#ffffff', transparent: true, opacity: 0.8 }));
+    obj.position.set(x, y, z);
+  }
+  obj.userData = { t, max: t, kind };
+  fxGroup.add(obj);
+}
+
+const playerPos = (out = {}) => {
+  const p = bigPoint(fight.bi, fight.lat, out);
+  p.y = Math.abs(fight.lat) <= BIG_HW ? p.y + 0.05 : world.terrainH(p.x, p.z);
+  return p;
+};
+const PP = {}, VP = {};
+
+function fightStep(dt) {
+  const f = fight;
+  f.t += dt;
+  const W = f.weapon;
+  // kliv åt sidan
+  const side = (input.right || input.keyR ? 1 : 0) - (input.left || input.keyL ? 1 : 0);
+  // sidled räknas i förhållande till vägen; sikta åt andra hållet = byt håll på knapparna
+  const facing = Math.cos(wrapA(f.yaw - world.big.HD[f.bi])) > 0 ? 1 : -1;
+  f.lat = Math.max(-(BIG_HW + 12), Math.min(BIG_HW + 12, f.lat + side * facing * 4 * dt));
+  const P = playerPos(PP);
+  state.x = P.x; state.z = P.z; state.y = P.y; state.heading = f.yaw; state.speed = 0;
+
+  // kartans våg går vidare i bakgrunden (tornen skjuter som vanligt)
+  const run = worldMap.fight.run;
+  worldMap.fight.step(dt);
+  // släpp fram nästa grupp när det är lugnare
+  while (f.pending.length && (f.pending[0].hp <= 0 || !run || !run.enemies.includes(f.pending[0]))) f.pending.shift();
+  if (f.pending.length && (f.vattar.length < 5 || f.t - f.lastRelease > 25)) { releaseGroup(f.pending.shift()); f.lastRelease = f.t; }
+
+  // torn som skadat en kartvätte: ta bort motsvarande antal vättar här (med en stråle om tornet är nära)
+  for (const g of f.groups) {
+    if (!g.e) continue;
+    const gone = !run || !run.enemies.includes(g.e) || g.e.hp <= 0;
+    const expected = gone ? 0 : Math.ceil(Math.max(0, g.e.hp) / g.e.max * PER_ENEMY) - g.done + g.alive;
+    let extra = g.alive - Math.max(0, Math.min(g.alive, gone ? 0 : Math.ceil(Math.max(0, g.e.hp) / g.e.max * PER_ENEMY)));
+    for (const v of f.vattar) {
+      if (extra <= 0) break;
+      if (v.g !== g || !v.alive) continue;
+      const tw = nearestTowerTo(v.x, v.z);
+      if (tw && Math.hypot(tw.x - P.x, tw.z - P.z) < 400) fx('tracer', tw.x, tw.y + 20, tw.z, v.x, v.y + 1, v.z);
+      killVatte(v, true);
+      extra--;
+    }
+    void expected;
+  }
+
+  // vättarna går längs vägen; är man nära går de på en
+  for (const v of f.vattar) {
+    if (!v.alive) continue;
+    const dP = Math.hypot(v.x - P.x, v.z - P.z);
+    let tx, tz;
+    if (dP < 8) { tx = P.x; tz = P.z; }
+    else { v.i += (v.T.speed / STEP) * dt; const q = bigPoint(v.i + 2, v.lat, VP); tx = q.x; tz = q.z; }
+    const dx = tx - v.x, dz = tz - v.z, d = Math.hypot(dx, dz);
+    if (dP < 1.3 + v.T.scale * 0.4) f.hp -= v.T.dps * dt; // nära: den skadar mig
+    else if (d > 0.01) { const sp = Math.min(d, v.T.speed * dt); v.x += dx / d * sp; v.z += dz / d * sp; }
+    v.y = world.terrainH(v.x, v.z);
+    const n = world.nearestRoad(v.x, v.z, 8);
+    if (n.piece && n.d < BIG_HW) v.y = Math.max(v.y, n.y + 0.05);
+    // har den gått förbi (och inte bryr sig om mig)? då fortsätter den mot Hemmet
+    if (v.i > f.bi + 18 && dP > 10) { v.alive = false; v.g.alive--; v.g.done++; }
+  }
+  // grupper som är klara: kartans vätte fortsätter (med den hälsa den har kvar)
+  for (const g of f.groups) {
+    if (g.e && g.alive === 0) { g.e.hold = false; g.e = null; }
+  }
+
+  // skjut
+  f.cd -= dt;
+  if ((f.shoot || input.shootKey) && f.cd <= 0) {
+    f.cd = 1 / W.rate;
+    const dir = new THREE.Vector3(-Math.sin(f.yaw) * Math.cos(f.pitch), Math.sin(f.pitch), -Math.cos(f.yaw) * Math.cos(f.pitch));
+    f.shots.push({ x: P.x, y: P.y + 1.5, z: P.z, vx: dir.x * W.speed, vy: dir.y * W.speed + 1.5, vz: dir.z * W.speed, t: 0 });
+    rider.arms[1].rotation.x = -1.6;
+  }
+  for (const s of f.shots) {
+    s.t += dt;
+    s.vy -= 6 * dt; // lite båge
+    s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+    for (const v of f.vattar) {
+      if (!v.alive) continue;
+      const r = 0.65 * v.T.scale, cy = v.y + 1.0 * v.T.scale;
+      if ((v.x - s.x) ** 2 + (cy - s.y) ** 2 + (v.z - s.z) ** 2 < r * r) {
+        s.hit = true;
+        if (W.splash) {
+          fx('boom', s.x, s.y, s.z);
+          for (const u of f.vattar) if (u.alive && Math.hypot(u.x - s.x, u.z - s.z) < W.splash) { u.hp -= W.dmg; if (u.hp <= 0) killVatte(u); }
+        } else { v.hp -= W.dmg; if (v.hp <= 0) killVatte(v); }
+        break;
+      }
+    }
+    if (s.t > 2.5 || s.y < world.terrainH(s.x, s.z) - 0.5) s.hit = true;
+  }
+  f.shots = f.shots.filter((s) => !s.hit);
+  f.vattar = f.vattar.filter((v) => v.alive);
+
+  // effekter
+  for (const o of [...fxGroup.children]) {
+    o.userData.t -= dt;
+    if (o.material.opacity !== undefined && o.userData.kind !== 'tracer') { o.material.opacity = 0.8 * o.userData.t / o.userData.max; o.scale.setScalar(1 + (1 - o.userData.t / o.userData.max) * 1.5); }
+    if (o.userData.t <= 0) { fxGroup.remove(o); o.geometry.dispose(); o.material.dispose(); }
+  }
+
+  drawVattar();
+  // gubben: står på marken, vänd mot siktet
+  rider.root.position.set(P.x, P.y, P.z);
+  rider.root.rotation.y = f.yaw;
+  rider.tilt.rotation.set(0, 0, 0);
+  rider.body.position.y = -0.05;
+  rider.arms[1].rotation.x += (-0.6 - rider.arms[1].rotation.x) * Math.min(1, dt * 6);
+  rider.arms[0].rotation.z = -0.3;
+
+  if (f.hp <= 0) { f.hp = 0; endFight('ko'); return; }
+  if (!worldMap.fight.run) endFight('done');
+}
+
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _c = new THREE.Color();
+function drawVattar() {
+  const f = fight;
+  let n = 0, ne = 0;
+  const t = performance.now() / 1000;
+  for (const v of f.vattar) {
+    if (n >= VMAX) break;
+    const sc = v.T.scale, face = Math.atan2(-(state.x - v.x), -(state.z - v.z));
+    _q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), face);
+    _p.set(v.x, v.y + Math.sin(t * 4 + v.bob) * 0.08, v.z);
+    vBody.setMatrixAt(n, _m.compose(_p, _q, _s.set(sc, sc, sc)));
+    vBody.setColorAt(n, _c.set(v.T.color));
+    // ögonen sitter på framsidan (mot spelaren)
+    const fx_ = -Math.sin(face), fz_ = -Math.cos(face), rx = Math.cos(face), rz = -Math.sin(face);
+    for (const side of [-1, 1]) {
+      const ex = v.x + rx * side * 0.18 * sc + fx_ * 0.46 * sc, ez = v.z + rz * side * 0.18 * sc + fz_ * 0.46 * sc;
+      vEyes.setMatrixAt(ne++, _m.compose(_p.set(ex, v.y + 1.38 * sc, ez), _q, _s.set(sc, sc * 1.3, sc)));
+    }
+    n++;
+  }
+  vBody.count = vOutline.count = n; vEyes.count = ne;
+  vBody.instanceMatrix.needsUpdate = true; vEyes.instanceMatrix.needsUpdate = true;
+  if (vBody.instanceColor) vBody.instanceColor.needsUpdate = true;
+  let k = 0;
+  for (const s of f.shots) {
+    if (k >= 80) break;
+    const r = f.weapon.size;
+    shotMesh.setMatrixAt(k, _m.compose(_p.set(s.x, s.y, s.z), _q.identity(), _s.set(r, r, r)));
+    shotMesh.setColorAt(k, _c.set(f.weapon.color));
+    k++;
+  }
+  shotMesh.count = k;
+  shotMesh.instanceMatrix.needsUpdate = true;
+  if (shotMesh.instanceColor) shotMesh.instanceColor.needsUpdate = true;
+}
+
+function nearestTowerTo(x, z) {
+  let best = null, bd = Infinity;
+  for (const [key, t] of Object.entries((progress.td && progress.td.towers) || {})) {
+    if (!t.built) continue;
+    const { c, r } = parseCell(key);
+    const tx = (c + 0.5) * M_PER_CELL, tz = (r + 0.5) * M_PER_CELL, d = Math.hypot(tx - x, tz - z);
+    if (d < bd) { bd = d; best = { x: tx, z: tz, y: Math.max(1, baseH(tx, tz)) }; }
+  }
+  return best;
+}
+
+function endFight(reason) {
+  if (!fight) return;
+  const kills = fight.kills;
+  worldMap.fight.end();
+  if (worldMap.fight.run) worldMap.fight.finish(); // resten av vågen avgörs på kartan
+  const msg = worldMap.fight.message;
+  fight = null;
+  vBody.count = vOutline.count = vEyes.count = shotMesh.count = 0;
+  for (const o of [...fxGroup.children]) fxGroup.remove(o);
+  document.body.classList.remove('fighting');
+  fightUI.hud.hidden = true; fightUI.cross.hidden = true; fightUI.shoot.hidden = true;
+  const title = reason === 'ko' ? 'Du blev omkullknuffad!' : reason === 'done' ? 'Vågen är över!' : 'Striden avbröts';
+  endRun(reason === 'quit', false, { title, note: `Du besegrade ${kills} vättar. ${msg ? msg.text : ''}` });
+}
+
+// ---------- framme vid tornet: stanna och se det byggas ----------
+function startArrival() {
+  const { c, r } = parseCell(journey.key);
+  const tx = (c + 0.5) * M_PER_CELL, tz = (r + 0.5) * M_PER_CELL;
+  arrival = { t: 0, tx, tz, ty: Math.max(1, baseH(tx, tz)), built: false, v0: state.speed };
+  if (hud.goal) hud.goal.hidden = true;
+  flash('Framme! Tornet byggs…', 2);
+}
+const camVantage = new THREE.Vector3(), camTowerLook = new THREE.Vector3();
+function arrivalStep(dt) {
+  const a = arrival;
+  a.t += dt;
+  // bromsa in
+  state.speed = Math.max(0, a.v0 * (1 - a.t / 1.4));
+  state.x += -Math.sin(state.heading) * state.speed * dt;
+  state.z += -Math.cos(state.heading) * state.speed * dt;
+  world.update(state.x, state.z, state.heading, dt);
+  world.roadHere(RS);
+  state.y = RS.y + 0.02;
+  animateRider(dt, 0);
+  // tornet växer upp ur byggställningen
+  if (!a.built && a.t > 1.2) { a.built = true; buildTowers(journey.key, journey.key); }
+  if (a.built && arrivalTower) arrivalTower.scale.y = Math.min(1, 0.05 + (a.t - 1.2) / 1.6);
+  // kameran glider ut och visar tornet
+  const dx = state.x - a.tx, dz = state.z - a.tz, d = Math.hypot(dx, dz) || 1;
+  camVantage.set(a.tx + dx / d * 48, a.ty + 16, a.tz + dz / d * 48);
+  camTowerLook.set(a.tx, a.ty + 11, a.tz);
+  const k = Math.min(1, dt * 1.6);
+  camera.position.lerp(camVantage, k);
+  camLook.lerp(camTowerLook, k);
+  camera.lookAt(camLook);
+  if (a.t > 4.6) { arrival = null; endRun(false, true); }
 }
 
 // ============================================================
@@ -1127,7 +1488,8 @@ function resetRun(start, heading, target) {
   world.disposeAll();
   for (const k of [...chunks.keys()]) freeChunk(k);
   SEED = (Math.random() * 0xffffffff) >>> 0;
-  world = createWorld({ seed: SEED, start, heading, target });
+  world = createWorld({ seed: SEED, start, heading, target, store: roadStore });
+  wasOnBig = false;
   hookWorld();
   world.update(start.x, start.z, heading, 0);
   const s0 = world.roadHere({});
@@ -1163,8 +1525,10 @@ function startRun(opts = {}) {
 function pauseGame() { if (mode === 'play') { mode = 'pause'; show('pause'); } }
 function resumeGame() { mode = 'play'; last = performance.now(); show('play'); }
 
-function endRun(quit, arrived = false) {
+function endRun(quit, arrived = false, fightInfo = null) {
   if (mode !== 'play' && mode !== 'pause') return;
+  if (fight) { endFight('quit'); return; }
+  arrival = null;
   const meters = Math.floor(state.distance);
   const gain = Math.floor(meters * POINTS_PER_METER * perks.pointsFactor);
   progress.points += gain;
@@ -1174,8 +1538,15 @@ function endRun(quit, arrived = false) {
   $('overTitle').textContent = quit ? 'Rundan avslutad' : 'Farten tog slut!';
   $('overJourney').hidden = !journey;
   $('btnOverMap').className = journey ? 'btn' : 'btn btn-ghost';
+  world.flush(); // vägarna sparas direkt
   // var man hamnade sparas som ens position på kartan
   const res = worldMap.runResult({ px: state.x / M_PER_CELL, py: state.z / M_PER_CELL, arrived });
+  if (fightInfo) {
+    $('overTitle').textContent = fightInfo.title;
+    $('overJourney').hidden = false;
+    $('overJourney').textContent = fightInfo.note;
+    $('btnOverMap').className = 'btn';
+  }
   if (journey) {
     $('overTitle').textContent = arrived ? 'Framme vid tornet!' : quit ? 'Resan avbröts' : 'Farten tog slut!';
     $('overJourney').textContent = arrived
@@ -1254,8 +1625,9 @@ function frame(now) {
     // i menyerna: rita bara var tredje bildruta för att spara batteri
     if ((idleFrame = (idleFrame + 1) % 3) !== 0) { requestAnimationFrame(frame); return; }
   } else {
-    step(dt);
-    updateCamera(dt);
+    if (fight) { fightStep(dt); if (fight) updateFightCamera(dt); }
+    else if (arrival) arrivalStep(dt);
+    else { step(dt); updateCamera(dt); }
     updateWorld(dt);
     seaMat.uniforms.time.value += dt;
     adaptQuality(dt);
@@ -1267,7 +1639,15 @@ function frame(now) {
       if (hud.dist) hud.dist.textContent = `${m} m`;
       if (hud.speed) hud.speed.textContent = `${Math.round(state.speed * 3.6)} km/h`;
       if (hud.road) hud.road.textContent = world.net.cur.big ? REGION_LABEL.big : REGION_LABEL[regionAt(state.x, state.z)];
-      if (journey && hud.goal) {
+      fightUI.btn.hidden = !!(fight || arrival || mode !== 'play' || world.bigIndexNear(state.x, state.z, 45) === null);
+      if (fight) {
+        fightUI.hp.style.width = `${Math.max(0, fight.hp)}%`;
+        fightUI.hpText.textContent = `${Math.ceil(Math.max(0, fight.hp))} hp`;
+        const run = worldMap.fight.run;
+        const left = run ? run.queue.length + run.enemies.length : 0;
+        fightUI.info.textContent = `Våg ${worldMap.fight.wave()} · ${left} kvar på kartan · ${fight.vattar.length} här · ${fight.kills} besegrade · ❤️ ${worldMap.fight.lives()}`;
+      }
+      if (journey && hud.goal && !arrival) {
         // kompass: pil mot tornet (i förhållande till kameran) och avstånd fågelvägen
         const rel = wrapA(bearingTo(state.x, state.z, journey.x, journey.z) - camHeading);
         const dist = Math.max(0, Math.hypot(journey.x - state.x, journey.z - state.z) - ARRIVE);
@@ -1285,8 +1665,15 @@ requestAnimationFrame(frame);
 window.__game = {
   state, CFG, input,
   get world() { return world; },
-  sim(seconds) { for (let t = 0; t < seconds && mode === 'play'; t += 1 / 30) { step(1 / 30); updateCamera(1 / 30); updateWorld(1 / 30); } },
+  sim(seconds) {
+    for (let t = 0; t < seconds && mode === 'play'; t += 1 / 30) {
+      const dt = 1 / 30;
+      if (fight) { fightStep(dt); if (fight) updateFightCamera(dt); } else if (arrival) arrivalStep(dt); else { step(dt); updateCamera(dt); }
+      if (mode === 'play') updateWorld(dt);
+    }
+  },
   lane: () => (world.net.cur.big ? 'big' : regionAt(state.x, state.z)),
+  startFight, endFight, get fight() { return fight; }, get arrival() { return arrival; },
   worldMap: () => worldMap,
   startRun,
   mode: () => mode,

@@ -11,7 +11,7 @@ export function createSkillTree({ container, panel, progress, isDev, onChange })
     const rows = Math.max(...SKILLS.map((s) => s.pos.row)) + 1;
     const W = Math.min(container.clientWidth || 360, 520);
     const rowH = 104, H = rows * rowH + 20;
-    const colX = (c) => W / 2 + c * (W * 0.32);
+    const colX = (c) => W / 2 + c * (W * 0.235);
     const rowY = (r) => H - 10 - (r + 0.5) * rowH;
     return { W, H, colX, rowY };
   }

@@ -18,6 +18,13 @@ man måste åka dit med skateboarden för att det ska byggas.
 finns som *Stora vägen*. Vägarna delar sig åt alla håll – följ kompassen och välj rätt väg för att nå tornet.
 Var man hamnar efter en runda sparas som ens position. Hinner man inte fram kommer en våg.
 
+**Permanenta vägar** (`www/roads.js`): varje väg som byggs sparas, finns kvar i kommande rundor och ritas
+på kartan. Vid delningar nära Stora vägen leder en gren dit.
+
+**Strid:** vid Stora vägen kan man trycka *Stanna och slåss*. En vätte på kartan blir 15 vättar i skejtvyn.
+Dra för att sikta, tryck *Skjut*, kliv åt sidan med ◀ ▶. Man har 100 hp. Vapnen finns i färdighetsträdets
+Vapen-gren (Kottar → Bättre kast → Slangbella → Fyrverkeripistol). Tornen skjuter som vanligt.
+
 **Styrning:** ◀ ▶ eller svep åt sidan för att svänga, tryck på skärmen eller *Hoppa* för att hoppa, *Skjut* (eller ↓) för att sparka fart.
 På dator: piltangenter/A D och mellanslag.
 

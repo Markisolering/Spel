@@ -34,13 +34,22 @@
     <div class="vignette"></div>
     <div id="hudMsg" class="hud-msg" hidden></div>
     <div id="hint" class="hint">Svep åt sidan eller håll ◀ ▶ för att svänga.<br>Tryck på skärmen för att hoppa.</div>
+    <!-- strid -->
+    <button id="btnFight" class="fight-btn" hidden>⚔️ Stanna och slåss</button>
+    <div id="fightHud" class="fight-hud" hidden>
+      <div class="hpbar"><div id="fightHp" class="hpfill"></div><span id="fightHpText">100 hp</span></div>
+      <div id="fightInfo" class="fight-info"></div>
+      <button id="btnEndFight" class="btn btn-small btn-ghost">Avsluta striden</button>
+    </div>
+    <div id="crosshair" class="crosshair" hidden></div>
     <div class="controls">
       <div class="steer">
         <button id="btnLeft" class="ctl" aria-label="Sväng vänster">◀</button>
         <button id="btnRight" class="ctl" aria-label="Sväng höger">▶</button>
       </div>
       <div class="actions">
-        <button id="btnKick" class="ctl ctl-kick" aria-label="Skjut" hidden>Skjut<span id="kickCount" class="badge">3</span></button>
+        <button id="btnShoot" class="ctl ctl-jump" aria-label="Skjut" hidden>Skjut</button>
+        <button id="btnKick" class="ctl ctl-kick" aria-label="Sparka" hidden>Sparka<span id="kickCount" class="badge">3</span></button>
         <button id="btnJump" class="ctl ctl-jump" aria-label="Hoppa">Hoppa</button>
       </div>
     </div>

@@ -4,6 +4,7 @@
 // Kartan ser alltid likadan ut (fast frö).
 import { rng } from './textures.js';
 import { saveProgress } from './skills.js';
+import { loadRoadStore, roadPolylines } from './roads.js';
 
 import { COLS, ROWS, CELL, MARGIN, M_PER_CELL, LETTERS, cellName, parseCell, TERRAIN, noise, noise2, W, H, height, terrainAt, terrainOf, isWater, inside, PATH, pathPos, homeKey, buildable } from './mapdata.js';
 export { COLS, ROWS, CELL, MARGIN, cellName, terrainOf };
@@ -117,6 +118,8 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
   let visible = false, raf = 0, last = 0, speed = 1;
   let zoom = 0; // sätts när kartan visas första gången (utzoomad)
   let run = null; // pågående våg (sparas inte – avbryts man börjar vågen om)
+  let roads = [];  // vägar från skejtvärlden
+  let intercept = null; // { d, onArrive } när jag slåss i skejtvyn
 
   const towerAt = (key) => td.towers[key];
   const towerStat = (t, k) => TOWERS[t.type][k][t.lvl - 1];
@@ -160,7 +163,10 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     for (const e of run.enemies) {
       const E = ENEMIES[e.type];
       e.slowT -= dt;
+      if (e.hold) { pathPos(e.d, e); continue; } // hålls kvar där jag slåss i skejtvyn
       e.d += E.speed * (e.slowT > 0 ? 1 - e.slow : 1) * dt;
+      // når den platsen där jag står och slåss? då tar striden i skejtvyn över
+      if (intercept && !e.intercepted && e.d >= intercept.d) { e.d = intercept.d; e.hold = true; e.intercepted = true; intercept.onArrive(e); }
       pathPos(e.d, e);
       if (e.d >= PATH.len) { e.done = true; td.lives -= E.lives; }
     }
@@ -238,6 +244,17 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     g.drawImage(baseCanvas, MARGIN, MARGIN);
     g.save();
     g.translate(MARGIN, MARGIN);
+    // vägar som byggts i skejtvärlden (mindre vägar)
+    if (roads.length) {
+      const k = CELL / M_PER_CELL;
+      g.lineJoin = g.lineCap = 'round';
+      for (const [w, col] of [[4.2, '#5b4a36'], [2.4, '#f3ead6']]) {
+        g.strokeStyle = col; g.lineWidth = w;
+        g.beginPath();
+        for (const line of roads) line.forEach((q, i) => (i ? g.lineTo(q.x * k, q.z * k) : g.moveTo(q.x * k, q.z * k)));
+        g.stroke();
+      }
+    }
     g.strokeStyle = 'rgba(70, 55, 35, 0.3)'; g.lineWidth = 1 / zoom;
     for (let c = 0; c <= COLS; c++) { g.beginPath(); g.moveTo(c * CELL, 0); g.lineTo(c * CELL, H); g.stroke(); }
     for (let r = 0; r <= ROWS; r++) { g.beginPath(); g.moveTo(0, r * CELL); g.lineTo(W, r * CELL); g.stroke(); }
@@ -473,6 +490,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
   return {
     show() {
       visible = true;
+      roads = roadPolylines(loadRoadStore()).map((l) => l.filter((_, i) => i % 3 === 0 || i === l.length - 1));
       if (!zoom) {
         // börja utzoomad så att man ser hela ön, centrerad på min position
         zoom = minZoom();
@@ -509,6 +527,22 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       }
       saveProgress(progress);
       return res;
+    },
+    // strid i skejtvyn: vågen körs i bakgrunden och vättarna stannar där jag står
+    fight: {
+      begin(pathD, onArrive) { intercept = { d: pathD, onArrive }; if (!run) startWave(false); },
+      step(dt) { update(dt); },
+      end() {
+        intercept = null;
+        if (run) for (const e of run.enemies) e.hold = false;
+      },
+      // spela klart vågen direkt (utan att visa kartan)
+      finish() { let n = 0; while (run && n < 60000) { update(1 / 30); n++; } saveProgress(progress); },
+      get run() { return run; },
+      get message() { return message; },
+      lives: () => td.lives,
+      wave: () => td.wave,
+      ENEMIES,
     },
     _debug: { startWave, update: (dt) => update(dt), get run() { return run; }, td, PATH },
   };

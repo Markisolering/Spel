@@ -248,8 +248,8 @@ body:not(.mode-play) .hud-msg { display: none; }
 .snode-pips i { width: 8px; height: 8px; border-radius: 50%; background: #3a4058; border: 1px solid var(--bg); }
 .snode-pips i.on { background: var(--ok); }
 .snode-name {
-  position: absolute; top: 66px; width: 110px; left: 50%; transform: translateX(-50%);
-  font-size: 12px; line-height: 1.2; text-align: center; color: var(--muted);
+  position: absolute; top: 66px; width: 86px; left: 50%; transform: translateX(-50%);
+  font-size: 11px; line-height: 1.2; text-align: center; color: var(--muted);
 }
 .snode.locked { opacity: .45; filter: grayscale(.8); }
 .snode.ready { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(255,181,71,.18); }
@@ -307,3 +307,25 @@ body:not(.mode-play) .hud-msg { display: none; }
 
 .hud-goal { display: flex; align-items: center; gap: 6px; font-size: 15px; padding: 6px 12px; }
 .compass { display: inline-block; font-size: 20px; line-height: 1; transition: transform .15s linear; }
+
+/* ---------- Strid ---------- */
+.fight-btn {
+  position: absolute; right: 16px; bottom: calc(200px + var(--safe-bottom)); z-index: 3;
+  padding: 12px 16px; border: 0; border-radius: 16px; font: 700 16px system-ui, sans-serif;
+  background: #d9533a; color: #fff; box-shadow: 0 6px 16px rgba(0,0,0,.35);
+}
+.fight-hud {
+  position: absolute; left: 16px; right: 16px; top: calc(110px + var(--safe-top)); z-index: 3;
+  display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+}
+.fight-hud .btn { pointer-events: auto; align-self: flex-end; width: auto; margin: 0; }
+.hpbar { position: relative; height: 18px; border-radius: 9px; background: rgba(20, 10, 10, .55); overflow: hidden; }
+.hpfill { height: 100%; width: 100%; background: linear-gradient(90deg, #e5533d, #f2b632); transition: width .15s; }
+.hpbar span { position: absolute; inset: 0; text-align: center; font: 700 12px/18px system-ui, sans-serif; text-shadow: 0 1px 2px #000; }
+.fight-info { font-size: 14px; font-weight: 700; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.crosshair {
+  position: absolute; left: 50%; top: 45%; width: 26px; height: 26px; margin: -13px 0 0 -13px; pointer-events: none;
+  border: 2px solid rgba(255,255,255,.9); border-radius: 50%; box-shadow: 0 0 0 2px rgba(0,0,0,.35);
+}
+.crosshair::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: #fff; }
+body.fighting #btnJump, body.fighting #btnKick, body.fighting .hint { display: none !important; }

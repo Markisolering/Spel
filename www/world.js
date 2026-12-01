@@ -7,6 +7,7 @@
 import * as THREE from './vendor/three.min.js';
 import { rng } from './textures.js';
 import { CELL, M_PER_CELL, COLS, ROWS, height, terrainAt, PATH } from './mapdata.js';
+import { saveRoadStore, encodePoints, decodePoints } from './roads.js';
 
 export const HW = 3.5;              // vanlig vägs halva bredd
 export const BIG_HW = 5.5;          // stora vägens halva bredd
@@ -59,19 +60,20 @@ export function makeDepthTexture() {
 }
 
 // ---------------------------------------------------------------
-export function createWorld({ seed, start, heading = 0, target = null }) {
+export function createWorld({ seed, start, heading = 0, target = null, store }) {
   const R = rng(seed);
-  let nextId = 1;
-  const pieces = new Set();
+  const pieces = new Set();      // vägbitar som är laddade i världen just nu
+  const loaded = new Map();      // id -> Piece
   const CELLH = 16, hash = new Map();
   const key = (i, j) => i * 100003 + j;
 
   // ---------- vägbitar: polylinjer med punkter var 2:a meter ----------
+  // s / e = id:n på vägar som sitter ihop med början / slutet. bigS / bigE = index på stora vägen.
   class Piece {
-    constructor(pts, y0, { parent = null, big = false, sibIndex = 0, offset = 0 } = {}) {
-      this.id = nextId++;
-      this.parent = parent; this.children = [];
+    constructor(pts, { id = null, Y = null, y0 = 0, big = false, sibIndex = 0, offset = 0, s = [], e = [], bigS = null, bigE = null } = {}) {
+      this.id = big ? 'big' : id;
       this.big = big; this.hw = big ? BIG_HW : HW; this.sibIndex = sibIndex; this.offset = offset;
+      this.s = s; this.e = e; this.bigS = bigS; this.bigE = bigE;
       const N = this.N = pts.length;
       this.X = new Float32Array(N); this.Z = new Float32Array(N); this.Y = new Float32Array(N); this.HD = new Float32Array(N);
       this.curbL = new Uint8Array(N).fill(big ? 0 : 1); this.curbR = new Uint8Array(N).fill(big ? 0 : 1);
@@ -80,8 +82,7 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
         const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1);
         this.HD[i] = bearing(this.X[a], this.Z[a], this.X[b], this.Z[b]);
       }
-      this.setHeights(y0);
-      // grov omgivande ruta per 64 punkter (för snabba avståndsfrågor)
+      if (Y) this.Y.set(Y); else this.setHeights(y0);
       this.boxes = [];
       for (let a = 0; a < N; a += 64) {
         let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -89,6 +90,7 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
         this.boxes.push({ a, b: Math.min(N - 1, a + 64), x0, x1, z0, z1 });
       }
       pieces.add(this);
+      if (!big) loaded.set(this.id, this);
       this.hashKeys = [];
       for (let i = 0; i < N; i++) {
         const k = key(Math.floor(this.X[i] / CELLH), Math.floor(this.Z[i] / CELLH));
@@ -98,7 +100,6 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
         if (this.hashKeys[this.hashKeys.length - 1] !== k) this.hashKeys.push(k);
       }
     }
-    // höjd: följ marken med högst 9 % lutning, utjämnad
     setHeights(y0) {
       const N = this.N, Yr = new Float32Array(N);
       Yr[0] = y0;
@@ -123,7 +124,6 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
       out.heading = this.HD[i] + wrap(this.HD[i + 1] - this.HD[i]) * t;
       return out;
     }
-    // närmaste punkt på vägen nära index "hint": index (decimal) och sidavstånd (+ = höger)
     project(x, z, hint = 0, win = this.N) {
       let best = Infinity, bi = 0, bl = 0;
       const a = Math.max(0, Math.floor(hint) - win), b = Math.min(this.N - 2, Math.floor(hint) + win);
@@ -146,9 +146,11 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
       for (const bx of this.boxes) d = Math.min(d, Math.hypot(Math.max(bx.x0 - x, 0, x - bx.x1), Math.max(bx.z0 - z, 0, z - bx.z1)));
       return d;
     }
-    dispose() {
+    // ta bort ur världen (men den finns kvar sparad)
+    unload() {
       if (!pieces.has(this)) return;
       pieces.delete(this);
+      loaded.delete(this.id);
       for (const k of this.hashKeys) {
         const list = hash.get(k);
         if (!list) continue;
@@ -156,8 +158,59 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
         for (let a = 0; a < list.length; a += 2) if (list[a] !== this) out.push(list[a], list[a + 1]);
         if (out.length) hash.set(k, out); else hash.delete(k);
       }
-      if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
       if (this.onDispose) this.onDispose(this);
+    }
+  }
+
+  // ---------- spara / ladda ----------
+  function persist(p) {
+    const b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < p.N; i++) { b[0] = Math.min(b[0], p.X[i]); b[1] = Math.min(b[1], p.Z[i]); b[2] = Math.max(b[2], p.X[i]); b[3] = Math.max(b[3], p.Z[i]); }
+    store.pieces[p.id] = { p: encodePoints(p.X, p.Z, p.Y, p.N), b: b.map(Math.round), s: p.s, e: p.e, o: p.offset, k: p.sibIndex, bs: p.bigS, be: p.bigE };
+    saveRoadStore(store);
+  }
+  function relink(p) { const r = store.pieces[p.id]; if (r) { r.s = p.s; r.e = p.e; r.bs = p.bigS; r.be = p.bigE; saveRoadStore(store); } }
+  function densify(sp) {
+    const pts = [{ x: sp[0].x, z: sp[0].z, y: sp[0].y }];
+    for (let i = 1; i < sp.length; i++) {
+      const a = sp[i - 1], b = sp[i], L = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.round(L / STEP));
+      for (let k = 1; k <= n; k++) pts.push({ x: a.x + (b.x - a.x) * k / n, z: a.z + (b.z - a.z) * k / n, y: a.y + (b.y - a.y) * k / n });
+    }
+    return pts;
+  }
+  function loadPiece(id) {
+    if (loaded.has(id)) return loaded.get(id);
+    const r = store.pieces[id];
+    if (!r) return null;
+    const pts = densify(decodePoints(r.p));
+    const p = new Piece(pts, { id, Y: pts.map((q) => q.y), sibIndex: r.k || 0, offset: r.o || 0, s: r.s || [], e: r.e || [], bigS: r.bs ?? null, bigE: r.be ?? null });
+    fixCurbs(p);
+    if (net.onLoad) net.onLoad(p);
+    return p;
+  }
+  // ladda alla sparade vägar inom ett avstånd, släpp de som är långt borta
+  function streamRoads(px, pz) {
+    for (const [id, r] of Object.entries(store.pieces)) {
+      const id2 = Number(id);
+      const d = Math.hypot(Math.max(r.b[0] - px, 0, px - r.b[2]), Math.max(r.b[1] - pz, 0, pz - r.b[3]));
+      if (d < 1300 && !loaded.has(id2)) loadPiece(id2);
+    }
+    for (const p of [...loaded.values()]) if (p !== net.cur && p.distTo(px, pz) > 1900) p.unload();
+  }
+
+  // kantsten tas bort där grenar som delar sig fortfarande ligger ihop
+  function fixCurbs(p) {
+    for (const oid of p.s) {
+      const o = loaded.get(oid);
+      if (!o || Math.hypot(o.X[0] - p.X[0], o.Z[0] - p.Z[0]) > 3) continue; // bara syskon (samma startpunkt)
+      for (const [a, b] of [[p, o], [o, p]]) {
+        for (let i = 0; i < Math.min(a.N, b.N); i++) {
+          const dx = b.X[i] - a.X[i], dz = b.Z[i] - a.Z[i];
+          if (Math.hypot(dx, dz) < HW * 2 + 1.6) {
+            if (dx * Math.cos(a.HD[i]) - dz * Math.sin(a.HD[i]) > 0) a.curbR[i] = 0; else a.curbL[i] = 0;
+          }
+        }
+      }
     }
   }
 
@@ -173,7 +226,7 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
       for (let a = 0; a < list.length; a += 2) {
         const p = list[a], k = list[a + 1];
         if (p === exclude) continue;
-        const d = Math.hypot(p.X[k] - x, p.Z[k] - z) - (p.hw - HW); // breda vägar räknas som närmare
+        const d = Math.hypot(p.X[k] - x, p.Z[k] - z) - (p.hw - HW);
         if (d < NEAR.d) { NEAR.d = d; NEAR.y = p.Y[k]; NEAR.piece = p; NEAR.i = k; }
       }
     }
@@ -196,28 +249,36 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
     if (x < 300 || z < 300 || x > COLS * M_PER_CELL - 300 || z > ROWS * M_PER_CELL - 300) return -50;
     return baseH(x, z);
   };
-  function grow(x, z, h, offset, len, r, pull = 0) {
+  // goal = punkt att dra mot (tornet eller stora vägen); stopAtBig = sluta när man når stora vägen
+  function grow(x, z, h, offset, len, r, goal = null, pull = 0, stopAtBig = false) {
     const pts = [{ x, z }];
-    let desired = h + offset, wander = 0;
+    let desired = h + offset, wander = 0, bigIdx = null;
     const n = Math.round(len / STEP);
     for (let i = 1; i < n; i++) {
       if (i % 10 === 0) {
         wander = wander * 0.9 + (r() - 0.5) * 0.25;
-        // undvik havet: titta framåt och sväng mot det håll där det finns land
         const look = 170;
         if (land(x - Math.sin(h) * look, z - Math.cos(h) * look) < 4) {
           const L = land(x - Math.sin(h + 0.9) * look, z - Math.cos(h + 0.9) * look);
           const Rr = land(x - Math.sin(h - 0.9) * look, z - Math.cos(h - 0.9) * look);
           desired += L > Rr ? 0.45 : -0.45;
         }
-        // dra mot målet, men inte när man redan är framme (annars går vägen i cirklar)
-        if (pull && target && i * STEP > 40 && Math.hypot(target.x - x, target.z - z) > 150) desired += wrap(bearing(x, z, target.x, target.z) - desired) * pull;
+        if (pull && goal && i * STEP > 40 && Math.hypot(goal.x - x, goal.z - z) > 150) desired += wrap(bearing(x, z, goal.x, goal.z) - desired) * pull;
+        if (stopAtBig && i * STEP > 60) {
+          const nb = nearestBig(x, z, 40);
+          if (nb !== null) { bigIdx = nb; pts.push({ x: big.X[nb], z: big.Z[nb] }); break; }
+        }
       }
       h += Math.max(-0.012, Math.min(0.012, wrap(desired + wander * 0.3 - h)));
       x += -Math.sin(h) * STEP; z += -Math.cos(h) * STEP;
       pts.push({ x, z });
     }
-    return pts;
+    return { pts, bigIdx };
+  }
+  function nearestBig(x, z, maxD, stride = 1) {
+    let bd = maxD, bi = null;
+    for (let i = 0; i < big.N; i += stride) { const d = Math.hypot(big.X[i] - x, big.Z[i] - z); if (d < bd) { bd = d; bi = i; } }
+    return bi;
   }
 
   // ---------- Stora vägen (vättarnas stig), med rundade hörn ----------
@@ -240,37 +301,64 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
       while (t <= L) { res.push({ x: a.x + (b.x - a.x) * t / L, z: a.z + (b.z - a.z) * t / L }); t += STEP; }
       carry = L - (t - STEP);
     }
-    return new Piece(res, Math.max(1.4, baseH(res[0].x, res[0].z)), { big: true });
+    return new Piece(res, { big: true, y0: Math.max(1.4, baseH(res[0].x, res[0].z)) });
   })();
-
-  // ---------- startvägen och nätet ----------
-  let sx = start.x, sz = start.z;
-  // står man i vattnet (eller utanför kartan): flytta mot Hemmet tills det är land
-  for (let k = 0; k < 200 && land(sx, sz) < 3; k++) { sx += (HOME.x - sx) * 0.05; sz += (HOME.z - sz) * 0.05; }
-  const root = new Piece(grow(sx, sz, heading, 0, 420, R, target ? 0.15 : 0), Math.max(1.4, baseH(sx, sz)));
-  const net = { cur: root, idx: 0, dir: 1, lat: 0, switchT: 0, forkNotified: new Set(), sideSpawned: new Set(), atEnd: false };
-
-  function spawnChildren(leaf) {
-    const r = rng(seed ^ (leaf.id * 2654435761));
-    const i = leaf.N - 1, x = leaf.X[i], z = leaf.Z[i], h = leaf.HD[i];
-    // vänster / rakt fram / höger – oftast två eller tre val
-    const roll = r();
-    let offs = roll < 0.12 ? [0] : roll < 0.75 ? [[0.7, 0], [0, -0.7], [0.7, -0.7]][Math.floor(r() * 3)] : [0.7, 0, -0.7];
-    // mot ett mål i närheten: en av grenarna drar sig mot målet (det gäller att välja den)
-    let pullIdx = -1;
-    if (target && Math.hypot(target.x - x, target.z - z) < 2600) {
-      const tb = wrap(bearing(x, z, target.x, target.z) - h);
-      let bd = Infinity;
-      offs.forEach((o, k) => { const d = Math.abs(wrap(tb - o)); if (d < bd) { bd = d; pullIdx = k; } });
-    }
-    const len = 300 + r() * 260;
-    const kids = offs.map((o, k) => new Piece(grow(x, z, h, o, len, r, k === pullIdx ? 0.35 : 0), leaf.Y[i], { parent: leaf, sibIndex: k, offset: o }));
-    harmonize(kids);
-    leaf.children = kids;
-    if (net.onSpawn) net.onSpawn(leaf, kids);
+  // stora vägens längd i meter motsvarar stigen på kartan (för att placera vättarna)
+  {
+    // index -> sträcka längs kartans stig (i rutor), så att kartans vättar kan placeras i världen
+    const D = new Float32Array(big.N);
+    for (let i = 1; i < big.N; i++) D[i] = D[i - 1] + STEP;
+    big.meters = D;
   }
 
-  // grenar som delar sig: samma höjd tills de glidit isär, ingen kantsten där de överlappar
+  const net = { cur: null, idx: 0, dir: 1, lat: 0, switchT: 0, forkNotified: new Set(), atEnd: false, onBig: false };
+
+  // ---------- nya vägar ----------
+  function newPiece(pts, y0, opts) {
+    const p = new Piece(pts, { id: store.next++, y0, ...opts });
+    return p;
+  }
+  // grenar från en ändpunkt (pi = Piece, atEnd = true om slutet, annars början)
+  function spawnAt(pi, atEnd) {
+    const r = rng(seed ^ (pi.id * 2654435761) ^ (atEnd ? 77 : 99));
+    const i = atEnd ? pi.N - 1 : 0, x = pi.X[i], z = pi.Z[i];
+    const h = pi.HD[i] + (atEnd ? 0 : Math.PI);
+    const roll = r();
+    let offs = roll < 0.12 ? [0] : roll < 0.75 ? [[0.7, 0], [0, -0.7], [0.7, -0.7]][Math.floor(r() * 3)] : [0.7, 0, -0.7];
+    const plans = offs.map((o) => ({ o, goal: null, pull: 0, stopAtBig: false }));
+    // mot ett mål i närheten: en gren drar sig mot målet
+    if (target && Math.hypot(target.x - x, target.z - z) < 2600) {
+      const tb = wrap(bearing(x, z, target.x, target.z) - h);
+      let best = plans[0], bd = Infinity;
+      for (const pl of plans) { const d = Math.abs(wrap(tb - pl.o)); if (d < bd) { bd = d; best = pl; } }
+      best.goal = target; best.pull = 0.35;
+    }
+    // stora vägen i närheten: en annan gren leder dit
+    const nb = nearestBig(x, z, 1300, 8);
+    if (nb !== null && Math.hypot(big.X[nb] - x, big.Z[nb] - z) > 60) {
+      const bb = wrap(bearing(x, z, big.X[nb], big.Z[nb]) - h);
+      const free = plans.filter((pl) => !pl.goal);
+      if (free.length && Math.abs(bb) < 1.6) {
+        let best = free[0], bd = Infinity;
+        for (const pl of free) { const d = Math.abs(wrap(bb - pl.o)); if (d < bd) { bd = d; best = pl; } }
+        best.goal = { x: big.X[nb], z: big.Z[nb] }; best.pull = 0.5; best.stopAtBig = true;
+      }
+    }
+    const len = 300 + r() * 260;
+    const kids = plans.map((pl, k) => {
+      const g = grow(x, z, h, pl.o, len, r, pl.goal, pl.pull, pl.stopAtBig);
+      return newPiece(g.pts, pi.Y[i], { sibIndex: k, offset: pl.o, bigE: g.bigIdx });
+    });
+    harmonize(kids);
+    // koppla ihop: barnen sitter i ändpunkten, med varandra och med föräldern
+    for (const k of kids) k.s = [pi.id, ...kids.filter((o) => o !== k).map((o) => o.id)];
+    if (atEnd) pi.e = [...pi.e, ...kids.map((k) => k.id)]; else pi.s = [...pi.s, ...kids.map((k) => k.id)];
+    relink(pi);
+    for (const k of kids) persist(k);
+    if (net.onSpawn) net.onSpawn(pi, kids, atEnd);
+    return kids;
+  }
+
   function harmonize(kids) {
     if (kids.length < 2) return;
     const N = Math.min(...kids.map((k) => k.N));
@@ -280,8 +368,7 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
       for (let i = 0; i < N; i++) {
         const dx = b.X[i] - a.X[i], dz = b.Z[i] - a.Z[i];
         if (Math.hypot(dx, dz) < HW * 2 + 1.6) {
-          const side = dx * Math.cos(a.HD[i]) - dz * Math.sin(a.HD[i]);
-          if (side > 0) a.curbR[i] = 0; else a.curbL[i] = 0;
+          if (dx * Math.cos(a.HD[i]) - dz * Math.sin(a.HD[i]) > 0) a.curbR[i] = 0; else a.curbL[i] = 0;
         }
       }
     }
@@ -299,90 +386,129 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
     }
   }
 
-  // sidovägar från stora vägen
+  // sidoväg från stora vägen
   function spawnSide(j, dir) {
     const r = rng(seed ^ (j * 7919));
     const x = big.X[j], z = big.Z[j], h = big.HD[j] + (dir < 0 ? Math.PI : 0);
     const o = r() < 0.5 ? 0.9 : -0.9;
-    const p = new Piece(grow(x, z, h, o, 320 + r() * 200, r), big.Y[j], { offset: o });
-    if (net.onSpawn) net.onSpawn(null, [p]);
+    const g = grow(x, z, h, o, 320 + r() * 200, r);
+    const p = newPiece(g.pts, big.Y[j], { offset: o, bigS: j });
+    persist(p);
+    if (net.onSpawn) net.onSpawn(null, [p], true);
   }
 
+  // ---------- vart kan man fortsätta från en ändpunkt? ----------
+  function continuations(p, atEnd) {
+    const out = [];
+    const ex = atEnd ? p.X[p.N - 1] : p.X[0], ez = atEnd ? p.Z[p.N - 1] : p.Z[0];
+    const ids = atEnd ? p.e : p.s;
+    for (const id of ids) {
+      const q = loadPiece(id);
+      if (!q || q === p) continue;
+      const ds = Math.hypot(q.X[0] - ex, q.Z[0] - ez), de = Math.hypot(q.X[q.N - 1] - ex, q.Z[q.N - 1] - ez);
+      if (ds <= de) out.push({ q, idx: 0, dir: 1 }); else out.push({ q, idx: q.N - 1, dir: -1 });
+    }
+    const bj = atEnd ? p.bigE : p.bigS;
+    if (bj !== null && bj !== undefined) { out.push({ q: big, idx: bj, dir: 1 }); out.push({ q: big, idx: bj, dir: -1 }); }
+    return out;
+  }
   const S = {};
   function headingOf(p, f, dir) { return p.sample(f, S).heading + (dir < 0 ? Math.PI : 0); }
-  function descendants(p, out = [], depth = 99) { out.push(p); if (depth > 0) for (const c of p.children) descendants(c, out, depth - 1); return out; }
+
+  // ---------- start: på en sparad väg om det finns en nära, annars en ny ----------
+  let sx = start.x, sz = start.z;
+  for (let k = 0; k < 200 && land(sx, sz) < 3; k++) { sx += (HOME.x - sx) * 0.05; sz += (HOME.z - sz) * 0.05; }
+  streamRoads(sx, sz);
+  {
+    const n = nearestRoad(sx, sz, 80);
+    if (n.piece) {
+      const q = n.piece, pr = q.project(sx, sz, n.i, 30);
+      const fwd = Math.abs(wrap(headingOf(q, pr.i, 1) - heading)), back = Math.abs(wrap(headingOf(q, pr.i, -1) - heading));
+      net.cur = q; net.idx = pr.i; net.dir = fwd <= back ? 1 : -1;
+    } else {
+      const g = grow(sx, sz, heading, 0, 420, R, target, target ? 0.15 : 0);
+      net.cur = newPiece(g.pts, Math.max(1.4, baseH(sx, sz)), {});
+      persist(net.cur);
+    }
+  }
+
+  function descendFront(p, dir, depth, out) {
+    // ändpunkten framåt i färdriktningen och vägarna där
+    const atEnd = dir > 0;
+    out.push({ p, atEnd });
+    if (depth <= 0) return;
+    for (const c of continuations(p, atEnd)) if (!c.q.big) descendFront(c.q, c.dir, depth - 1, out);
+  }
 
   // ---------- uppdatera utifrån spelarens position ----------
   function update(px, pz, playerHeading, dt = 0) {
-    let { cur } = net;
+    let cur = net.cur;
     net.switchT -= dt;
+    streamRoads(px, pz);
     let pr = cur.project(px, pz, net.idx, 14);
     net.idx = pr.i; net.lat = pr.lat * net.dir;
     net.atEnd = false;
-    // slutet av en bit: fortsätt på den gren man är närmast
-    if (!cur.big && net.idx >= cur.N - 1.05) {
-      if (cur.children.length) {
-        let best = null, bp = null;
-        for (const c of cur.children) { const q = c.project(px, pz, 0, 12); if (!bp || Math.abs(q.lat) < Math.abs(bp.lat)) { bp = q; best = c; } }
-        cur = best; pr = bp; net.idx = bp.i; net.dir = 1; net.lat = bp.lat;
+    // vid en ändpunkt: fortsätt på den väg som bäst stämmer med min riktning
+    const atEndPt = net.dir > 0 ? net.idx >= cur.N - 1.05 : net.idx <= 0.05;
+    if (atEndPt) {
+      let cands = continuations(cur, net.dir > 0);
+      if (!cands.length && !cur.big) { spawnAt(cur, net.dir > 0); cands = continuations(cur, net.dir > 0); }
+      if (cands.length) {
+        let best = null, ba = Infinity;
+        for (const c of cands) {
+          const a = Math.abs(wrap(playerHeading - headingOf(c.q, c.idx, c.dir)));
+          if (a < ba) { ba = a; best = c; }
+        }
+        cur = best.q; net.dir = best.dir;
+        pr = cur.project(px, pz, best.idx, 12); net.idx = pr.i; net.lat = pr.lat * net.dir;
+        net.forkFrom = { x: px, z: pz, siblings: cands.filter((c) => !c.q.big && c.dir === best.dir && c.idx === best.idx).map((c) => c) };
       } else net.atEnd = true;
     }
-    if (cur.big && ((net.dir > 0 && net.idx >= cur.N - 1.05) || (net.dir < 0 && net.idx <= 0.05))) net.atEnd = true;
-    // i början av en gren: byt till syskongrenen man ligger närmast
-    if (!cur.big && cur.parent && cur.parent.children.length > 1 && net.idx * STEP < 200) {
-      for (const s of cur.parent.children) {
-        if (s === cur) continue;
-        const q = s.project(px, pz, net.idx, 10);
-        if (Math.abs(q.lat) < Math.abs(net.lat) - 0.01) { cur = s; net.idx = q.i; net.lat = q.lat; net.dir = 1; }
+    // strax efter en delning: byt till syskongrenen man ligger närmast
+    if (net.forkFrom && Math.hypot(px - net.forkFrom.x, pz - net.forkFrom.z) < 200) {
+      for (const c of net.forkFrom.siblings) {
+        if (c.q === cur || !pieces.has(c.q)) continue;
+        const q = c.q.project(px, pz, c.idx, 120);
+        if (Math.abs(q.lat) < Math.abs(net.lat) - 0.01) { cur = c.q; net.idx = q.i; net.lat = q.lat * c.dir; net.dir = c.dir; }
       }
     }
     // korsningar: står man på en annan väg och styr åt dess håll byter man väg
     if (net.switchT <= 0) {
-      const n = nearestRoad(px, pz, 12);
-      if (n.piece && n.piece !== cur && n.piece !== cur.parent && !cur.children.includes(n.piece) && !(cur.parent && cur.parent === n.piece.parent)) {
+      const n = nearestRoad(px, pz, 12, cur);
+      if (n.piece) {
         const q = n.piece, qp = q.project(px, pz, n.i, 8);
         if (Math.abs(qp.lat) < q.hw - 0.4) {
-          const dirs = q.big ? [1, -1] : [1];
           let bestDir = 1, bestA = Infinity;
-          for (const d of dirs) { const a = Math.abs(wrap(playerHeading - headingOf(q, qp.i, d))); if (a < bestA) { bestA = a; bestDir = d; } }
+          for (const d of [1, -1]) { const a = Math.abs(wrap(playerHeading - headingOf(q, qp.i, d))); if (a < bestA) { bestA = a; bestDir = d; } }
           const curA = Math.abs(wrap(playerHeading - headingOf(cur, net.idx, net.dir)));
-          if (bestA < curA - 0.08 && bestA < 1.2) {
-            cur = q; net.idx = qp.i; net.dir = bestDir; net.lat = qp.lat * bestDir; net.switchT = 1.5;
-          }
+          if (bestA < curA - 0.08 && bestA < 1.2) { cur = q; net.idx = qp.i; net.dir = bestDir; net.lat = qp.lat * bestDir; net.switchT = 1.5; }
         }
       }
     }
     net.cur = cur;
+    net.onBig = cur.big;
 
-    // växa: grenar framför ska ha väg minst 900 m bort
-    // (högst två generationer framåt och ett tak för antalet bitar, så att det aldrig skenar)
-    const front = cur.big ? [] : descendants(cur, [], 2);
-    if (!cur.big && cur.parent) for (const s of cur.parent.children) if (s !== cur) descendants(s, front, 1);
-    for (const p of front) {
-      if (pieces.size > 70) break;
-      if (!p.children.length && Math.hypot(p.X[p.N - 1] - px, p.Z[p.N - 1] - pz) < 900) spawnChildren(p);
-    }
-    if (cur.big) {
+    // växa: vägar framför i färdriktningen, två led fram (med tak så att det aldrig skenar)
+    if (!cur.big) {
+      const front = [];
+      descendFront(cur, net.dir, 2, front);
+      for (const { p, atEnd } of front) {
+        if (pieces.size > 90) break;
+        const i = atEnd ? p.N - 1 : 0;
+        if (Math.hypot(p.X[i] - px, p.Z[i] - pz) < 900 && !continuations(p, atEnd).length) spawnAt(p, atEnd);
+      }
+    } else {
       const SP = 300; // en sidoväg ungefär var 600:e meter
       for (let k = 1; k <= 3; k++) {
         const j = Math.round((net.idx + net.dir * k * SP / 2) / SP) * SP;
-        if (j <= 0 || j >= big.N - 1 || net.sideSpawned.has(j)) continue;
-        net.sideSpawned.add(j);
+        if (j <= 0 || j >= big.N - 1 || store.side.includes(j)) continue;
+        store.side.push(j);
         spawnSide(j, net.dir);
       }
-    }
-    // städa: bitar långt bort, och grenar man inte valde
-    for (const p of [...pieces]) {
-      if (p === big || p === cur) continue;
-      if (p.distTo(px, pz) > 1500) { p.dispose(); continue; }
-    }
-    if (!cur.big && cur.parent && net.idx * STEP > 260) {
-      for (const s of [...cur.parent.children]) if (s !== cur) for (const d of descendants(s)) d.dispose();
     }
     return net;
   }
 
-  // vägens mitt, höjd och riktning där spelaren är
   function roadHere(out) {
     net.cur.sample(net.idx, out);
     if (net.dir < 0) out.heading += Math.PI;
@@ -391,16 +517,23 @@ export function createWorld({ seed, start, heading = 0, target = null }) {
   }
   function roadAhead(meters, out) { return net.cur.sample(net.idx + net.dir * meters / STEP, out); }
 
-  // nästa delning framför (för meddelande och skylt)
+  // nästa delning framför (för meddelande)
   function nextFork() {
     const c = net.cur;
-    if (c.big || c.children.length < 2) return null;
-    return { piece: c, dist: (c.N - 1 - net.idx) * STEP };
+    if (c.big) return null;
+    const conts = continuations(c, net.dir > 0).filter((x) => !x.q.big || x.dir === 1);
+    if (conts.length < 2) return null;
+    const dist = (net.dir > 0 ? c.N - 1 - net.idx : net.idx) * STEP;
+    return { piece: c, atEnd: net.dir > 0, dist, options: continuations(c, net.dir > 0) };
   }
 
-  function disposeAll() { for (const p of [...pieces]) p.dispose(); }
+  function disposeAll() { for (const p of [...pieces]) p.unload(); }
+
+  // var på stora vägen är en punkt (index), och hur långt längs stigen
+  function bigIndexNear(x, z, maxD = 80) { return nearestBig(x, z, maxD, 2); }
 
   return {
     seed, pieces, net, big, update, roadHere, roadAhead, nextFork, nearestRoad, terrainH, shapeH, disposeAll,
+    continuations, bigIndexNear, flush: () => saveRoadStore(store, true),
   };
 }
