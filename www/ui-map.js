@@ -152,6 +152,17 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
   let intercept = null; // { d, onArrive } när jag slåss i skejtvyn
 
   const towerAt = (key) => td.towers[key];
+  // vättens plats: på stigen, men ute i havet förskjuten åt sidan (minskar mot landstigningen)
+  const SEA_LEN = PATH.seg[PATH.landIdx];
+  const seaDir = (() => { const a = PATH.pts[0], b = PATH.pts[PATH.landIdx]; const L = Math.hypot(b.x - a.x, b.y - a.y) || 1; return { x: (b.x - a.x) / L, y: (b.y - a.y) / L }; })();
+  function enemyPos(e) {
+    pathPos(e.d, e);
+    if (e.spread === undefined || e.d >= SEA_LEN) return;
+    const f = 1 - e.d / SEA_LEN, k = f * f * (3 - 2 * f); // mjukt in mot landstigningen
+    e.x += (-seaDir.y * e.spread - seaDir.x * e.along) * k;
+    e.y += (seaDir.x * e.spread - seaDir.y * e.along) * k;
+    e.x = Math.max(0.2, Math.min(COLS - 0.2, e.x)); e.y = Math.max(0.2, Math.min(ROWS - 0.2, e.y));
+  }
   const towerStat = (t, k) => TOWERS[t.type][k][t.lvl - 1];
   for (const k of Object.keys(td.towers)) if (!TOWERS[td.towers[k].type]) delete td.towers[k];
   const distTo = (key) => { const p = key.includes(':') ? towerXY(key) : { ...parseCell(key), x: parseCell(key).c + 0.5, y: parseCell(key).r + 0.5 }; return Math.hypot(p.x - td.px, p.y - td.py); };
@@ -188,17 +199,19 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     run.spawnT -= dt;
     if (run.queue.length && run.spawnT <= 0) {
       const type = run.queue.shift(), E = ENEMIES[type];
-      run.enemies.push({ type, d: 0, hp: E.hp * run.mul, max: E.hp * run.mul, slowT: 0, slow: 0, x: 0, y: 0 });
+      // varje vätte börjar på sin egen plats ute i havet (brett) och simmar in mot landstigningen
+      const spread = (Math.random() * 2 - 1) * 2.4, along = Math.random() * 0.8;
+      run.enemies.push({ type, d: 0, hp: E.hp * run.mul, max: E.hp * run.mul, slowT: 0, slow: 0, x: 0, y: 0, spread, along });
       run.spawnT = type === 'boss' ? 2 : 0.8;
     }
     for (const e of run.enemies) {
       const E = ENEMIES[e.type];
       e.slowT -= dt;
-      if (e.hold) { pathPos(e.d, e); continue; } // hålls kvar där jag slåss i skejtvyn
+      if (e.hold) { enemyPos(e); continue; } // hålls kvar där jag slåss i skejtvyn
       e.d += E.speed * (e.slowT > 0 ? 1 - e.slow : 1) * dt;
       // når den platsen där jag står och slåss? då tar striden i skejtvyn över
       if (intercept && !e.intercepted && e.d >= intercept.d) { e.d = intercept.d; e.hold = true; e.intercepted = true; intercept.onArrive(e); }
-      pathPos(e.d, e);
+      enemyPos(e);
       if (e.d >= PATH.len) { e.done = true; td.lives -= E.lives; }
     }
     for (const [key, t] of Object.entries(td.towers)) {
@@ -466,8 +479,16 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
             <span>${T.icon}</span><strong>${T.name}</strong><small>${T.cost[0]} p</small></button>`).join('') + '</div>';
       }
     }
+    if (sel && isDev()) html += `<div class="spanel-dev"><span>Utvecklare</span><button class="btn btn-ghost" data-devmove>📍 Flytta hit</button></div>`;
     panel.innerHTML = html;
     panel.hidden = !html;
+    panel.querySelector('[data-devmove]')?.addEventListener('click', () => {
+      const o = QOFF[sel.q];
+      td.px = sel.c + o[0]; td.py = sel.r + o[1];
+      saveProgress(progress);
+      message = { won: true, text: `Gubben står nu i ruta ${cellName(sel.c, sel.r)}.`, noSkate: true };
+      renderPanel();
+    });
     const commit = () => { saveProgress(progress); onChange && onChange(); renderPanel(); };
     panel.querySelector('[data-skate]')?.addEventListener('click', () => onSkate && onSkate());
     panel.querySelector('[data-gogarage]')?.addEventListener('click', (ev) => {
