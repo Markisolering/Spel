@@ -288,3 +288,15 @@ body:not(.mode-play) .hud-msg { display: none; }
 .shop-item span { font-size: 26px; }
 .shop-item small { color: var(--accent); font-weight: 700; }
 .shop-item:disabled { opacity: .45; }
+
+/* ---------- Tower defence på kartan ---------- */
+.td-bar { display: flex; align-items: center; gap: 8px; max-width: 520px; width: 100%; margin: 0 auto 8px; flex-wrap: wrap; }
+.td-chip { padding: 6px 10px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }
+.td-spacer { flex: 1; }
+.td-bar .btn { width: auto; margin: 0; }
+.td-msg { padding: 12px; border-radius: 14px; margin-bottom: 10px; background: #1f3a30; }
+.td-msg.lost { background: #3a2020; }
+.td-msg p { color: var(--text) !important; margin: 0 0 8px; }
+.td-msg .btn { margin: 0; }
+.td-actions { display: flex; gap: 8px; }
+.td-actions .btn { margin: 4px 0 0; }

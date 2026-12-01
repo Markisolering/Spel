@@ -930,12 +930,15 @@ const $ = (id) => document.getElementById(id);
 const screens = { menu: $('screenMenu'), pause: $('screenPause'), over: $('screenOver'), skills: $('screenSkills'), map: $('screenMap') };
 let skillsReturn = 'menu';
 
+let current = 'menu';
 function show(name) {
+  if (current === 'map' && name !== 'map') worldMap.hide();
+  current = name;
   for (const [k, el] of Object.entries(screens)) if (el) el.hidden = k !== name;
   document.body.className = `mode-${name === 'play' ? 'play' : 'menu'}`;
   if (name === 'menu') { $('menuPoints').textContent = progress.points; $('menuBest').textContent = `${progress.best} m`; }
   if (name === 'skills') { $('skillPoints').textContent = progress.points; skillTree.render(); }
-  if (name === 'map') { $('mapPoints').textContent = progress.points; worldMap.render(); }
+  if (name === 'map') { $('mapPoints').textContent = progress.points; worldMap.show(); }
 }
 
 function updateKickButton() {
@@ -1010,8 +1013,9 @@ const skillTree = createSkillTree({
   onChange: () => { $('skillPoints').textContent = progress.points; perks = effects(progress); },
 });
 const worldMap = createWorldMap({
-  scroller: $('mapScroll'), panel: $('mapPanel'), progress,
+  scroller: $('mapScroll'), panel: $('mapPanel'), bar: $('tdBar'), progress,
   onChange: () => { $('mapPoints').textContent = progress.points; },
+  onSkate: () => startRun(),
 });
 
 $('btnStart').addEventListener('click', startRun);
@@ -1021,6 +1025,7 @@ $('btnOverSkills').addEventListener('click', () => { skillsReturn = 'over'; show
 $('btnSkillsBack').addEventListener('click', () => show(skillsReturn));
 $('btnMap').addEventListener('click', () => show('map'));
 $('btnMapBack').addEventListener('click', () => show('menu'));
+$('btnOverMap').addEventListener('click', () => show('map'));
 $('btnToMenu').addEventListener('click', () => { mode = 'menu'; show('menu'); });
 $('btnResume').addEventListener('click', resumeGame);
 $('btnQuit').addEventListener('click', () => endRun(true));
@@ -1084,6 +1089,7 @@ window.__game = {
   state, CFG, world, input,
   sim(seconds) { for (let t = 0; t < seconds && mode === 'play'; t += 1 / 30) { step(1 / 30); updateCamera(1 / 30); updateWorld(1 / 30); } },
   lane: () => curPiece.lane,
+  worldMap: () => worldMap,
   startRun,
   mode: () => mode,
 };

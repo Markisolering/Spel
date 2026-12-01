@@ -1,20 +1,50 @@
-// Världskartan: en fiktiv ö-värld i rutnät. Tryck på en ruta för att se den och
-// köpa något att placera där för poängen. Kartan ser alltid likadan ut (fast frö).
+// Världskartan som tower defence.
+// Dimvättar kliver i land från havet och vandrar längs stigen mot Hemmet.
+// Köp torn för poängen från skejtrundorna och placera dem i rutorna längs stigen.
+// Kartan ser alltid likadan ut (fast frö).
 import { rng } from './textures.js';
 import { saveProgress } from './skills.js';
 
 export const COLS = 14, ROWS = 20, CELL = 54, MARGIN = 26;
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 export const cellName = (c, r) => `${LETTERS[c]}${r + 1}`;
+const parseCell = (k) => ({ c: LETTERS.indexOf(k[0]), r: Number(k.slice(1)) - 1 });
 
-// Saker att köpa. EXEMPEL tills vi bestämmer vad som ska finnas på kartan.
-export const MAP_ITEMS = [
-  { id: 'flag', name: 'Flagga', icon: '🚩', cost: 20, on: 'land' },
-  { id: 'tree', name: 'Träd', icon: '🌳', cost: 40, on: 'land' },
-  { id: 'house', name: 'Hus', icon: '🏠', cost: 100, on: 'land' },
-  { id: 'boat', name: 'Båt', icon: '⛵', cost: 60, on: 'sea' },
-];
+// ---------------- Torn och fiender ----------------
+// Varje lista har ett värde per nivå (1, 2, 3). cost[0] = köp, cost[1..] = uppgraderingar.
+export const TOWERS = {
+  sling: { name: 'Slangbella', icon: '🎯', color: '#c97a3a', desc: 'Billig och pålitlig. Skjuter sten på en fiende i taget.',
+    cost: [50, 60, 120], range: [2.2, 2.5, 2.8], dmg: [4, 6.5, 10], rate: [1.2, 1.35, 1.5] },
+  water: { name: 'Vattenkanon', icon: '💧', color: '#3f8fd8', desc: 'Sprutar vatten som bromsar fienderna.',
+    cost: [90, 90, 160], range: [2.0, 2.3, 2.6], dmg: [1, 1.6, 2.5], rate: [2, 2.3, 2.6], slow: [0.4, 0.5, 0.6] },
+  light: { name: 'Fyrtorn', icon: '🔦', color: '#e9c23a', desc: 'Lång räckvidd och kraftig ljusstråle, men laddar långsamt.',
+    cost: [160, 150, 260], range: [4.5, 5.0, 5.6], dmg: [18, 30, 48], rate: [0.4, 0.45, 0.5] },
+  fire: { name: 'Fyrverkeri', icon: '🎆', color: '#d9533a', desc: 'Raketer som exploderar och träffar flera fiender.',
+    cost: [200, 180, 300], range: [2.6, 2.8, 3.1], dmg: [7, 11, 17], rate: [0.6, 0.65, 0.75], splash: [0.9, 1.0, 1.2] },
+};
+const ENEMIES = {
+  fog: { name: 'Dimvätte', hp: 12, speed: 1.1, lives: 1, r: 0.22, color: '#dfe6f0' },
+  fast: { name: 'Vindvätte', hp: 7, speed: 1.9, lives: 1, r: 0.17, color: '#f4f8ff' },
+  heavy: { name: 'Stormvätte', hp: 45, speed: 0.7, lives: 2, r: 0.3, color: '#9aa6bd' },
+  boss: { name: 'Ovädret', hp: 220, speed: 0.55, lives: 5, r: 0.42, color: '#5d6a85' },
+};
+const LIVES = 20;
+const KILL_REWARD = 1;
+const waveReward = (w) => 10 + 5 * w;
+function waveList(w) {
+  const list = [];
+  const n = 6 + w * 2;
+  for (let i = 0; i < n; i++) {
+    let t = 'fog';
+    if (w >= 3 && i % 3 === 1) t = 'fast';
+    if (w >= 5 && i % 5 === 4) t = 'heavy';
+    list.push(t);
+  }
+  if (w % 5 === 0) list.push('boss');
+  return list;
+}
 
+// ---------------- Terräng ----------------
 const TERRAIN = {
   deep: { name: 'Djuphav', color: '#5f9fd0', water: true },
   sea: { name: 'Hav', color: '#86bde0', water: true },
@@ -25,8 +55,6 @@ const TERRAIN = {
   mountain: { name: 'Berg', color: '#b5a68a' },
   peak: { name: 'Bergstopp', color: '#e9e4dc' },
 };
-
-// ---------- terräng (brus) ----------
 function makeNoise(seed) {
   const r = rng(seed), N = 64, g = new Float32Array(N * N);
   for (let i = 0; i < g.length; i++) g[i] = r();
@@ -41,13 +69,10 @@ function makeNoise(seed) {
 }
 const noise = makeNoise(7171), noise2 = makeNoise(9393);
 const W = COLS * CELL, H = ROWS * CELL;
-
-// höjd 0..1 i kartkoordinater (px)
 function height(px, py) {
   const x = px / W, y = py / H;
   let h = 0, amp = 0.55, f = 3;
   for (let o = 0; o < 5; o++) { h += noise(x * f * 1.4 + o * 13, y * f + o * 7) * amp; amp *= 0.5; f *= 2; }
-  // en stor ö med en mindre ö i nordost
   const d1 = Math.hypot((x - 0.45) * 1.25, (y - 0.56) * 0.95);
   const d2 = Math.hypot((x - 0.8) * 1.6, (y - 0.16) * 1.6);
   const island = Math.max(1 - d1 * 1.9, 0.75 - d2 * 3.2);
@@ -62,16 +87,77 @@ function terrainAt(h, px, py) {
   if (h > 0.52) return 'hills';
   return noise2((px / W) * 9, (py / H) * 13) > 0.55 ? 'forest' : 'grass';
 }
-
-// terräng per ruta (mitten av rutan)
 const cellTerrain = [];
 for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
   const px = (c + 0.5) * CELL, py = (r + 0.5) * CELL;
   cellTerrain.push(terrainAt(height(px, py), px, py));
 }
 export const terrainOf = (c, r) => cellTerrain[r * COLS + c];
+const isWater = (c, r) => !!TERRAIN[terrainOf(c, r)].water;
+const inside = (c, r) => c >= 0 && r >= 0 && c < COLS && r < ROWS;
 
-// ---------- rita kartan (en gång) ----------
+// ---------------- Stigen: från en strand till Hemmet ----------------
+const N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+// Kartan är alltid densamma, så stigen får fasta vägpunkter (kolumn, rad från 0) som
+// får den att slingra sig i sicksack över ön: från norra stranden ner till Hemmet.
+const WAYPOINTS = [[5, 4], [2, 5], [2, 7], [7, 7], [7, 9], [2, 9], [2, 11], [9, 11], [9, 13], [2, 13], [3, 15], [8, 15]];
+const PATH = (() => {
+  const pr = rng(4711);
+  const wobble = new Float32Array(COLS * ROWS).map(() => pr());
+  const used = new Set();
+  const passable = (c, r) => inside(c, r) && !isWater(c, r) && terrainOf(c, r) !== 'peak' && !used.has(r * COLS + c);
+  const cost = (c, r) => 1 + wobble[r * COLS + c] * 0.2 + (terrainOf(c, r) === 'mountain' ? 0.5 : 0);
+  function leg(a, b) {
+    const dist = new Float64Array(COLS * ROWS).fill(Infinity), prev = new Int32Array(COLS * ROWS).fill(-1);
+    const ai = a[1] * COLS + a[0], bi = b[1] * COLS + b[0];
+    dist[ai] = 0;
+    const open = [[0, a[0], a[1]]];
+    while (open.length) {
+      open.sort((x, y) => x[0] - y[0]);
+      const [d, c, r] = open.shift();
+      if (r * COLS + c === bi) break;
+      if (d > dist[r * COLS + c]) continue;
+      for (const [dc, dr] of N4) {
+        const nc = c + dc, nr = r + dr;
+        if (!passable(nc, nr)) continue;
+        const nd = d + cost(nc, nr);
+        if (nd < dist[nr * COLS + nc]) { dist[nr * COLS + nc] = nd; prev[nr * COLS + nc] = r * COLS + c; open.push([nd, nc, nr]); }
+      }
+    }
+    if (!isFinite(dist[bi])) return null;
+    const out = [];
+    for (let i = bi; i !== ai; i = prev[i]) out.push({ c: i % COLS, r: Math.floor(i / COLS) });
+    return out.reverse();
+  }
+  const cells = [{ c: WAYPOINTS[0][0], r: WAYPOINTS[0][1] }];
+  used.add(WAYPOINTS[0][1] * COLS + WAYPOINTS[0][0]);
+  for (let w = 1; w < WAYPOINTS.length; w++) {
+    const last = cells[cells.length - 1];
+    used.delete(WAYPOINTS[w][1] * COLS + WAYPOINTS[w][0]);
+    const part = leg([last.c, last.r], WAYPOINTS[w]);
+    if (!part) continue; // vägpunkten gick inte att nå – hoppa över den
+    for (const p of part) { cells.push(p); used.add(p.r * COLS + p.c); }
+  }
+  const start = cells[0], home = cells[cells.length - 1];
+  // börja ute i vattnet
+  const sea = N4.map(([dc, dr]) => ({ c: start.c + dc, r: start.r + dr })).find((p) => inside(p.c, p.r) && isWater(p.c, p.r)) || start;
+  const pts = [{ x: sea.c + 0.5, y: sea.r + 0.5 }, ...cells.map((p) => ({ x: p.c + 0.5, y: p.r + 0.5 }))];
+  const seg = [0];
+  for (let i = 1; i < pts.length; i++) seg.push(seg[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  return { pts, seg, len: seg[seg.length - 1], cells, home, set: new Set(cells.map((p) => cellName(p.c, p.r))) };
+})();
+function pathPos(d, out) {
+  let i = 1;
+  while (i < PATH.pts.length - 1 && PATH.seg[i] < d) i++;
+  const a = PATH.pts[i - 1], b = PATH.pts[i];
+  const t = Math.max(0, Math.min(1, (d - PATH.seg[i - 1]) / (PATH.seg[i] - PATH.seg[i - 1] || 1)));
+  out.x = a.x + (b.x - a.x) * t; out.y = a.y + (b.y - a.y) * t;
+  return out;
+}
+const homeKey = () => cellName(PATH.home.c, PATH.home.r);
+const buildable = (c, r) => !isWater(c, r) && !PATH.set.has(cellName(c, r)) && terrainOf(c, r) !== 'peak';
+
+// ---------------- Rita grundkartan (en gång) ----------------
 let baseCanvas = null;
 function paintBase() {
   const c = document.createElement('canvas');
@@ -86,24 +172,20 @@ function paintBase() {
     const i = y * W + x, h = hs[i];
     const t = terrainAt(h, x, y);
     let [R, G, B] = cols[t];
-    // skuggning från nordväst (ljus uppe till vänster)
     const dx = hs[Math.min(i + 1, hs.length - 1)] - h, dy = hs[Math.min(i + W, hs.length - 1)] - h;
     const shade = TERRAIN[t].water ? 0 : Math.max(-0.25, Math.min(0.25, -(dx + dy) * 60));
-    // papper: lite brus
-    const n = (Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1 * 0.04;
+    const n = Math.abs((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1) * 0.04;
     const k = 1 + shade + n;
-    // kustlinje (bläck)
     const coast = (h >= 0.32) !== (hs[Math.min(i + 1, hs.length - 1)] >= 0.32) || (h >= 0.32) !== (hs[Math.min(i + W, hs.length - 1)] >= 0.32);
     if (coast) { R = 60; G = 55; B = 50; } else { R *= k; G *= k; B *= k; }
-    // vågstreck i havet
     if (TERRAIN[t].water && !coast && (y % 9 === 0) && ((x + Math.floor(y / 9) * 17) % 26 < 7)) { R += 25; G += 25; B += 25; }
     img.data.set([R, G, B, 255], i * 4);
   }
   g.putImageData(img, 0, 0);
-  // symboler: träd och berg
   const r = rng(55);
   for (let i = 0; i < 2600; i++) {
     const x = r() * W, y = r() * H, t = terrainAt(height(x, y), x, y);
+    if (PATH.set.has(cellName(Math.floor(x / CELL), Math.floor(y / CELL)))) continue;
     if (t === 'forest') {
       g.fillStyle = '#4c7f33'; g.strokeStyle = '#2f4a22'; g.lineWidth = 1;
       g.beginPath(); g.arc(x, y, 3.2, 0, Math.PI * 2); g.fill(); g.stroke();
@@ -112,91 +194,333 @@ function paintBase() {
       g.beginPath(); g.moveTo(x - 7, y + 5); g.lineTo(x, y - 7); g.lineTo(x + 7, y + 5); g.closePath(); g.fill(); g.stroke();
     }
   }
+  // stigen
+  g.lineJoin = g.lineCap = 'round';
+  const trace = () => { g.beginPath(); PATH.pts.forEach((p, i) => (i ? g.lineTo(p.x * CELL, p.y * CELL) : g.moveTo(p.x * CELL, p.y * CELL))); };
+  trace(); g.strokeStyle = '#6b4f2e'; g.lineWidth = 24; g.stroke();
+  trace(); g.strokeStyle = '#d8b67e'; g.lineWidth = 19; g.stroke();
+  trace(); g.setLineDash([3, 9]); g.strokeStyle = 'rgba(120,90,50,.5)'; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
   baseCanvas = c;
 }
 
-export function createWorldMap({ scroller, panel, progress, onChange }) {
+// ---------------- Själva tower defence-spelet ----------------
+export function createWorldMap({ scroller, panel, bar, progress, onChange, onSkate }) {
+  // sparat läge
+  if (!progress.td) {
+    // byt ut gamla exempelsaker mot poäng
+    const old = { flag: 20, tree: 40, house: 100, boat: 60 };
+    for (const id of Object.values(progress.map || {})) progress.points += old[id] || 0;
+    progress.map = {};
+    progress.td = { wave: 1, lives: LIVES, towers: {} };
+    saveProgress(progress);
+  }
+  const td = progress.td;
+
   const canvas = document.createElement('canvas');
   canvas.className = 'wmap';
   scroller.innerHTML = '';
   scroller.appendChild(canvas);
-  let sel = null;
+  let sel = null, message = null;
+  let visible = false, raf = 0, last = 0, speed = 1;
+  // pågående våg (sparas inte – avbryts man börjar vågen om)
+  let run = null;
+  const tmp = {};
 
+  const towerAt = (key) => td.towers[key];
+  const towerStat = (t, k) => TOWERS[t.type][k][t.lvl - 1];
+
+  function startWave() {
+    if (run) return;
+    const mul = Math.pow(1.17, td.wave - 1);
+    run = { queue: waveList(td.wave), spawnT: 0, enemies: [], shots: [], fx: [], mul, kills: 0 };
+    for (const t of Object.values(td.towers)) t.cd = 0;
+    message = null;
+    renderBar(); renderPanel();
+  }
+
+  function endWave(won) {
+    if (won) {
+      const bonus = waveReward(td.wave);
+      progress.points += bonus;
+      message = { won: true, text: `Våg ${td.wave} klarad! +${bonus} poäng (och ${run.kills} p för vättarna).` };
+      td.wave++;
+    } else {
+      message = { won: false, text: `Hemmet föll i våg ${td.wave}! Vågorna börjar om, men dina torn står kvar.` };
+      td.wave = 1;
+      td.lives = LIVES;
+    }
+    run = null;
+    saveProgress(progress);
+    onChange && onChange();
+    renderBar(); renderPanel();
+  }
+
+  function update(dt) {
+    if (!run) return;
+    // nya fiender
+    run.spawnT -= dt;
+    if (run.queue.length && run.spawnT <= 0) {
+      const type = run.queue.shift(), E = ENEMIES[type];
+      run.enemies.push({ type, d: 0, hp: E.hp * run.mul, max: E.hp * run.mul, slowT: 0, slow: 0, x: 0, y: 0 });
+      run.spawnT = type === 'boss' ? 2 : 0.8;
+    }
+    // fiender går längs stigen
+    for (const e of run.enemies) {
+      const E = ENEMIES[e.type];
+      e.slowT -= dt;
+      e.d += E.speed * (e.slowT > 0 ? 1 - e.slow : 1) * dt;
+      pathPos(e.d, e);
+      if (e.d >= PATH.len) {
+        e.done = true;
+        td.lives -= E.lives;
+      }
+    }
+    // tornen skjuter
+    for (const [key, t] of Object.entries(td.towers)) {
+      t.cd = (t.cd || 0) - dt;
+      if (t.cd > 0) continue;
+      const { c, r } = parseCell(key), tx = c + 0.5, ty = r + 0.5;
+      const range = towerStat(t, 'range');
+      let target = null;
+      for (const e of run.enemies) {
+        if (e.done || e.hp <= 0) continue;
+        if (Math.hypot(e.x - tx, e.y - ty) <= range && (!target || e.d > target.d)) target = e;
+      }
+      if (!target) continue;
+      t.cd = 1 / towerStat(t, 'rate');
+      const dmg = towerStat(t, 'dmg');
+      if (t.type === 'light') {
+        target.hp -= dmg;
+        run.fx.push({ kind: 'beam', x1: tx, y1: ty, x2: target.x, y2: target.y, t: 0.18 });
+      } else {
+        run.shots.push({ type: t.type, x: tx, y: ty, target, dmg, speed: t.type === 'fire' ? 5 : 8,
+          slow: t.type === 'water' ? towerStat(t, 'slow') : 0, splash: t.type === 'fire' ? towerStat(t, 'splash') : 0 });
+      }
+    }
+    // skotten flyger
+    for (const s of run.shots) {
+      const dx = s.target.x - s.x, dy = s.target.y - s.y, d = Math.hypot(dx, dy);
+      const step = s.speed * dt;
+      if (d <= step || s.target.done) {
+        s.hit = true;
+        if (s.splash) {
+          for (const e of run.enemies) if (Math.hypot(e.x - s.target.x, e.y - s.target.y) <= s.splash) e.hp -= s.dmg;
+          run.fx.push({ kind: 'boom', x: s.target.x, y: s.target.y, r: s.splash, t: 0.3 });
+        } else if (!s.target.done) {
+          s.target.hp -= s.dmg;
+          if (s.slow) { s.target.slow = s.slow; s.target.slowT = 1.2; }
+        }
+      } else { s.x += (dx / d) * step; s.y += (dy / d) * step; }
+    }
+    run.shots = run.shots.filter((s) => !s.hit);
+    for (const f of run.fx) f.t -= dt;
+    run.fx = run.fx.filter((f) => f.t > 0);
+    // döda och framme
+    for (const e of run.enemies) if (e.hp <= 0 && !e.done) { e.done = true; run.kills++; progress.points += KILL_REWARD; }
+    run.enemies = run.enemies.filter((e) => !e.done);
+    if (td.lives <= 0) { td.lives = 0; endWave(false); return; }
+    if (!run.queue.length && !run.enemies.length) endWave(true);
+  }
+
+  // ---------------- rita ----------------
   function draw() {
     if (!baseCanvas) paintBase();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const TW = W + MARGIN, TH = H + MARGIN;
-    canvas.width = TW * dpr; canvas.height = TH * dpr;
-    canvas.style.width = `${TW}px`; canvas.style.height = `${TH}px`;
+    if (canvas.width !== Math.round(TW * dpr)) {
+      canvas.width = Math.round(TW * dpr); canvas.height = Math.round(TH * dpr);
+      canvas.style.width = `${TW}px`; canvas.style.height = `${TH}px`;
+    }
     const g = canvas.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#efe3c4'; g.fillRect(0, 0, TW, TH);
     g.drawImage(baseCanvas, MARGIN, MARGIN);
+    g.save();
+    g.translate(MARGIN, MARGIN);
     // rutnät
-    g.strokeStyle = 'rgba(70, 55, 35, 0.35)'; g.lineWidth = 1;
-    for (let c = 0; c <= COLS; c++) { g.beginPath(); g.moveTo(MARGIN + c * CELL + 0.5, MARGIN); g.lineTo(MARGIN + c * CELL + 0.5, TH); g.stroke(); }
-    for (let r = 0; r <= ROWS; r++) { g.beginPath(); g.moveTo(MARGIN, MARGIN + r * CELL + 0.5); g.lineTo(TW, MARGIN + r * CELL + 0.5); g.stroke(); }
-    g.fillStyle = '#5a4630'; g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    for (let c = 0; c < COLS; c++) g.fillText(LETTERS[c], MARGIN + (c + 0.5) * CELL, MARGIN / 2);
-    for (let r = 0; r < ROWS; r++) g.fillText(String(r + 1), MARGIN / 2, MARGIN + (r + 0.5) * CELL);
-    // placerade saker
-    g.font = '28px system-ui, sans-serif';
-    for (const [key, id] of Object.entries(progress.map)) {
-      const item = MAP_ITEMS.find((m) => m.id === id);
-      const c = LETTERS.indexOf(key[0]), r = Number(key.slice(1)) - 1;
-      if (item) g.fillText(item.icon, MARGIN + (c + 0.5) * CELL, MARGIN + (r + 0.5) * CELL + 1);
+    g.strokeStyle = 'rgba(70, 55, 35, 0.3)'; g.lineWidth = 1;
+    for (let c = 0; c <= COLS; c++) { g.beginPath(); g.moveTo(c * CELL + 0.5, 0); g.lineTo(c * CELL + 0.5, H); g.stroke(); }
+    for (let r = 0; r <= ROWS; r++) { g.beginPath(); g.moveTo(0, r * CELL + 0.5); g.lineTo(W, r * CELL + 0.5); g.stroke(); }
+    const X = (v) => v * CELL;
+    // hemmet
+    g.font = '34px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('🏰', X(PATH.home.c + 0.5), X(PATH.home.r + 0.5));
+    // landstigningen
+    g.font = '24px system-ui, sans-serif';
+    g.fillText('🌫️', X(PATH.pts[0].x), X(PATH.pts[0].y));
+    // räckvidd för valt torn
+    if (sel && towerAt(sel.key)) {
+      const t = towerAt(sel.key);
+      g.fillStyle = 'rgba(255,255,255,.18)'; g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 2;
+      g.beginPath(); g.arc(X(sel.c + 0.5), X(sel.r + 0.5), X(towerStat(t, 'range')), 0, Math.PI * 2); g.fill(); g.stroke();
+    }
+    // torn
+    for (const [key, t] of Object.entries(td.towers)) {
+      const { c, r } = parseCell(key), x = X(c + 0.5), y = X(r + 0.5), T = TOWERS[t.type];
+      g.fillStyle = T.color; g.strokeStyle = '#2a2018'; g.lineWidth = 2.5;
+      g.beginPath(); g.arc(x, y, 20, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = '#fff8e8'; g.beginPath(); g.arc(x, y, 15, 0, Math.PI * 2); g.fill();
+      g.font = '19px system-ui, sans-serif'; g.fillText(T.icon, x, y + 1);
+      for (let i = 0; i < t.lvl; i++) { g.fillStyle = '#ffd23f'; g.strokeStyle = '#2a2018'; g.lineWidth = 1; g.beginPath(); g.arc(x - 8 + i * 8, y + 22, 3.5, 0, Math.PI * 2); g.fill(); g.stroke(); }
+    }
+    // fiender
+    if (run) {
+      for (const e of run.enemies) {
+        const E = ENEMIES[e.type], x = X(e.x), y = X(e.y), rad = X(E.r);
+        g.fillStyle = e.slowT > 0 ? '#bfe3ff' : E.color; g.strokeStyle = '#3b4456'; g.lineWidth = 2;
+        g.beginPath(); g.arc(x, y, rad, Math.PI, 0); g.lineTo(x + rad, y + rad * 0.7);
+        for (let k = 3; k >= 0; k--) g.quadraticCurveTo(x - rad + (k + 0.5) * rad * 0.5, y + rad * 1.1, x - rad + k * rad * 0.5, y + rad * 0.7);
+        g.closePath(); g.fill(); g.stroke();
+        g.fillStyle = '#1d2433';
+        g.beginPath(); g.arc(x - rad * 0.35, y - rad * 0.1, rad * 0.15, 0, Math.PI * 2); g.arc(x + rad * 0.35, y - rad * 0.1, rad * 0.15, 0, Math.PI * 2); g.fill();
+        if (e.hp < e.max) {
+          g.fillStyle = '#3b1d1d'; g.fillRect(x - rad, y - rad - 8, rad * 2, 4);
+          g.fillStyle = '#5ad19a'; g.fillRect(x - rad, y - rad - 8, rad * 2 * Math.max(0, e.hp / e.max), 4);
+        }
+      }
+      for (const s of run.shots) {
+        g.fillStyle = s.type === 'water' ? '#3f8fd8' : s.type === 'fire' ? '#ff8a1f' : '#6b5a48';
+        g.beginPath(); g.arc(X(s.x), X(s.y), s.type === 'fire' ? 5 : 4, 0, Math.PI * 2); g.fill();
+      }
+      for (const f of run.fx) {
+        if (f.kind === 'beam') {
+          g.strokeStyle = `rgba(255, 230, 120, ${f.t / 0.18})`; g.lineWidth = 5;
+          g.beginPath(); g.moveTo(X(f.x1), X(f.y1)); g.lineTo(X(f.x2), X(f.y2)); g.stroke();
+        } else {
+          g.fillStyle = `rgba(255, 150, 60, ${f.t / 0.3 * 0.6})`;
+          g.beginPath(); g.arc(X(f.x), X(f.y), X(f.r) * (1.2 - f.t), 0, Math.PI * 2); g.fill();
+        }
+      }
     }
     // vald ruta
     if (sel) {
       g.strokeStyle = '#ff8a1f'; g.lineWidth = 3;
-      g.strokeRect(MARGIN + sel.c * CELL + 1.5, MARGIN + sel.r * CELL + 1.5, CELL - 3, CELL - 3);
+      g.strokeRect(sel.c * CELL + 1.5, sel.r * CELL + 1.5, CELL - 3, CELL - 3);
     }
+    g.restore();
+    // koordinater i kanten
+    g.fillStyle = '#5a4630'; g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let c = 0; c < COLS; c++) g.fillText(LETTERS[c], MARGIN + (c + 0.5) * CELL, MARGIN / 2);
+    for (let r = 0; r < ROWS; r++) g.fillText(String(r + 1), MARGIN / 2, MARGIN + (r + 0.5) * CELL);
+  }
+
+  function loop(now) {
+    if (!visible) { raf = 0; return; }
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (run) {
+      const steps = speed;
+      for (let i = 0; i < steps; i++) update(dt);
+      renderBar(true);
+    }
+    draw();
+    raf = requestAnimationFrame(loop);
+  }
+
+  // ---------------- panel och list ----------------
+  let barCache = '';
+  function renderBar(soft) {
+    const left = run ? run.queue.length + run.enemies.length : 0;
+    const html = `
+      <span class="td-chip">Våg <strong>${td.wave}</strong></span>
+      <span class="td-chip">❤️ <strong>${td.lives}</strong></span>
+      ${run ? `<span class="td-chip">🌫️ ${left} kvar</span>` : ''}
+      <span class="td-spacer"></span>
+      ${run ? `<button class="btn btn-small btn-ghost" data-speed>×${speed}</button>` : `<button class="btn btn-small" data-start>Starta våg ${td.wave}</button>`}`;
+    if (soft) onChange && onChange();
+    if (soft && html === barCache) return;
+    barCache = html;
+    bar.innerHTML = html;
+    bar.querySelector('[data-start]')?.addEventListener('click', startWave);
+    bar.querySelector('[data-speed]')?.addEventListener('click', () => { speed = speed === 1 ? 2 : speed === 2 ? 3 : 1; renderBar(); });
+    onChange && onChange();
   }
 
   function renderPanel() {
-    if (!sel) { panel.innerHTML = '<p class="spanel-hint">Tryck på en ruta på kartan.</p>'; return; }
-    const key = cellName(sel.c, sel.r), t = terrainOf(sel.c, sel.r), water = !!TERRAIN[t].water;
-    const placed = MAP_ITEMS.find((m) => m.id === progress.map[key]);
-    let html = `<div class="spanel-head"><span class="spanel-icon">${placed ? placed.icon : water ? '🌊' : '🗺️'}</span>
-      <div><strong>Ruta ${key}</strong><div class="spanel-lvl">${TERRAIN[t].name}</div></div></div>`;
-    if (placed) html += `<p>Här står: ${placed.name}.</p><button class="btn btn-ghost" data-remove>Ta bort</button>`;
-    else {
-      const items = MAP_ITEMS.filter((m) => (m.on === 'sea') === water);
-      html += `<p>Köp något att placera här:</p><div class="shop">` + items.map((m) =>
-        `<button class="shop-item" data-buy="${m.id}" ${progress.points >= m.cost ? '' : 'disabled'}>
-          <span>${m.icon}</span><strong>${m.name}</strong><small>${m.cost} p</small></button>`).join('') + '</div>';
+    let html = '';
+    if (message) {
+      html += `<div class="td-msg ${message.won ? 'won' : 'lost'}"><p>${message.text}</p>
+        <button class="btn" data-skate>🛹 Åk skateboard för fler poäng</button></div>`;
+    }
+    if (!sel) {
+      if (!message) html += `<p class="spanel-hint">Dimvättarna kliver i land vid 🌫️ och går mot 🏰. Tryck på en ruta bredvid stigen för att bygga ett torn.</p>`;
+    } else {
+      const key = sel.key, t = terrainOf(sel.c, sel.r), tw = towerAt(key);
+      const head = (icon, title, sub) => `<div class="spanel-head"><span class="spanel-icon">${icon}</span><div><strong>${title}</strong><div class="spanel-lvl">${sub}</div></div></div>`;
+      if (tw) {
+        const T = TOWERS[tw.type];
+        html += head(T.icon, `${T.name} · nivå ${tw.lvl}`, `Ruta ${key}`);
+        html += `<p>${T.desc}</p><p>Skada ${towerStat(tw, 'dmg')} · räckvidd ${towerStat(tw, 'range')} · ${towerStat(tw, 'rate')} skott/s</p>`;
+        const spent = T.cost.slice(0, tw.lvl).reduce((a, b) => a + b, 0);
+        html += '<div class="td-actions">';
+        if (tw.lvl < 3) html += `<button class="btn" data-up ${progress.points >= T.cost[tw.lvl] ? '' : 'disabled'}>Uppgradera · ${T.cost[tw.lvl]} p</button>`;
+        else html += '<p class="spanel-note">Max nivå ✓</p>';
+        html += `<button class="btn btn-ghost" data-sell>Sälj · +${Math.floor(spent / 2)} p</button></div>`;
+      } else if (key === homeKey()) {
+        html += head('🏰', 'Hemmet', `Ruta ${key}`) + `<p>Hit vill dimvättarna. Hemmet har ${td.lives} av ${LIVES} hjärtan.</p>`;
+      } else if (PATH.set.has(key)) {
+        html += head('🥾', 'Stigen', `Ruta ${key}`) + '<p>Här går dimvättarna. Bygg tornen bredvid stigen.</p>';
+      } else if (!buildable(sel.c, sel.r)) {
+        html += head(isWater(sel.c, sel.r) ? '🌊' : '🏔️', TERRAIN[t].name, `Ruta ${key}`) + '<p>Här går det inte att bygga.</p>';
+      } else {
+        html += head('🗺️', `Ruta ${key}`, TERRAIN[t].name) + '<div class="shop">' + Object.entries(TOWERS).map(([id, T]) =>
+          `<button class="shop-item" data-buy="${id}" ${progress.points >= T.cost[0] ? '' : 'disabled'}>
+            <span>${T.icon}</span><strong>${T.name}</strong><small>${T.cost[0]} p</small></button>`).join('') + '</div>';
+      }
     }
     panel.innerHTML = html;
+    const commit = () => { saveProgress(progress); onChange && onChange(); renderPanel(); };
+    panel.querySelector('[data-skate]')?.addEventListener('click', () => onSkate && onSkate());
     panel.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => {
-      const m = MAP_ITEMS.find((x) => x.id === b.dataset.buy);
-      if (!m || progress.points < m.cost) return;
-      progress.points -= m.cost;
-      progress.map[key] = m.id;
-      saveProgress(progress);
-      onChange && onChange();
-      draw(); renderPanel();
+      const T = TOWERS[b.dataset.buy];
+      if (progress.points < T.cost[0]) return;
+      progress.points -= T.cost[0];
+      td.towers[sel.key] = { type: b.dataset.buy, lvl: 1 };
+      commit();
     }));
-    const rm = panel.querySelector('[data-remove]');
-    rm && rm.addEventListener('click', () => { delete progress.map[key]; saveProgress(progress); draw(); renderPanel(); });
+    panel.querySelector('[data-up]')?.addEventListener('click', () => {
+      const tw = towerAt(sel.key), T = TOWERS[tw.type];
+      if (tw.lvl >= 3 || progress.points < T.cost[tw.lvl]) return;
+      progress.points -= T.cost[tw.lvl];
+      tw.lvl++;
+      commit();
+    });
+    panel.querySelector('[data-sell]')?.addEventListener('click', () => {
+      const tw = towerAt(sel.key), T = TOWERS[tw.type];
+      progress.points += Math.floor(T.cost.slice(0, tw.lvl).reduce((a, b) => a + b, 0) / 2);
+      delete td.towers[sel.key];
+      commit();
+    });
+    if (!visible || !run) draw();
   }
 
   canvas.addEventListener('click', (ev) => {
     const rect = canvas.getBoundingClientRect();
     const c = Math.floor((ev.clientX - rect.left - MARGIN) / CELL), r = Math.floor((ev.clientY - rect.top - MARGIN) / CELL);
-    if (c < 0 || r < 0 || c >= COLS || r >= ROWS) return;
-    sel = { c, r };
-    draw(); renderPanel();
+    if (!inside(c, r)) return;
+    sel = { c, r, key: cellName(c, r) };
+    message = null;
+    renderPanel();
   });
 
   return {
-    render() {
-      draw(); renderPanel();
-      // börja med kartans mitt i bild
+    show() {
+      visible = true;
+      renderBar(); renderPanel();
       if (!scroller.dataset.centered) {
         scroller.dataset.centered = '1';
-        scroller.scrollLeft = (W + MARGIN - scroller.clientWidth) / 2;
-        scroller.scrollTop = (H + MARGIN - scroller.clientHeight) / 2;
+        // visa stigen och hemmet
+        scroller.scrollLeft = Math.max(0, (PATH.home.c + 3) * CELL - scroller.clientWidth / 2);
+        scroller.scrollTop = Math.max(0, (PATH.home.r - 2) * CELL - scroller.clientHeight / 2);
       }
+      last = performance.now();
+      if (!raf) raf = requestAnimationFrame(loop);
     },
+    hide() {
+      visible = false;
+      if (run) { run = null; message = { won: false, text: 'Vågen avbröts. Starta den igen när du är redo.' }; td.lives = Math.max(td.lives, 1); saveProgress(progress); }
+    },
+    // för tester
+    _debug: { startWave, update: (dt) => update(dt), get run() { return run; }, td, PATH },
   };
 }

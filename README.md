@@ -8,8 +8,9 @@ Landskapet och vägnätet slumpas om vid varje start.
 **Rundor och poäng:** rundan börjar med en knuff. Nedförsbackar ger fart, uppförsbackar och rullmotstånd bromsar.
 När farten tar slut är rundan över och sträckan blir poäng (1 poäng per 10 m), som används i
 **färdighetsträdet** (`www/skills.js`, ritas av `www/ui-skills.js`): Försiktiga skjut → Bättre hjul → tre grenar
-(Kraft, Luft, Teknik). Poängen kan också användas på **världskartan** (`www/ui-map.js`), där man köper saker
-att placera i rutorna. I Inställningar → Utvecklare finns ett utvecklarläge för att testa färdigheter fritt.
+(Kraft, Luft, Teknik). Poängen används också på **världskartan** (`www/ui-map.js`), som är ett tower defence: dimvättar kliver
+i land och går längs stigen mot Hemmet. Köp och uppgradera torn (Slangbella, Vattenkanon, Fyrtorn,
+Fyrverkeri) och åk skateboard mellan vågorna för att tjäna fler poäng. I Inställningar → Utvecklare finns ett utvecklarläge för att testa färdigheter fritt.
 
 **Styrning:** ◀ ▶ eller svep åt sidan för att svänga, tryck på skärmen eller *Hoppa* för att hoppa, *Skjut* (eller ↓) för att sparka fart.
 På dator: piltangenter/A D och mellanslag.
