@@ -276,8 +276,36 @@ function roadMesh(p, a, b) {
   scene.add(mesh);
   return mesh;
 }
+// rondellens ö: gräs, kantsten och ett träd i mitten
+const islands = new Map();
+const islandGrass = toon('#7fb544'), islandCurb = toon('#e6e2d8');
+function addIsland(p) {
+  const k = `${Math.round(p.ra[0])},${Math.round(p.ra[1])}`;
+  const it = islands.get(k);
+  if (it) { it.n++; p.islandKey = k; return; }
+  const g = new THREE.Group();
+  const y = world.terrainH(p.ra[0], p.ra[1]);
+  const curb = new THREE.Mesh(new THREE.CylinderGeometry(11.8, 12, 0.5, 32), islandCurb); curb.position.y = 0.2;
+  const grass = new THREE.Mesh(new THREE.CylinderGeometry(11.4, 11.4, 0.6, 32), islandGrass); grass.position.y = 0.3;
+  addOutline(curb, 0.03);
+  const trunk = new THREE.Mesh(trunkGeo, MAT.trunk); trunk.scale.set(0.45, 4, 0.45); trunk.position.y = 2.4;
+  const crown = new THREE.Mesh(crownGeo, MAT.crown); crown.material = toon('#6fab3a'); crown.scale.set(3.4, 2.6, 3.4); crown.position.y = 5.6; addOutline(crown, 0.04);
+  g.add(curb, grass, trunk, crown);
+  g.position.set(p.ra[0], y, p.ra[1]);
+  scene.add(g);
+  islands.set(k, { g, n: 1 });
+  p.islandKey = k;
+}
+function removeIsland(p) {
+  const it = p.islandKey && islands.get(p.islandKey);
+  if (!it) return;
+  if (--it.n <= 0) { scene.remove(it.g); islands.delete(p.islandKey); }
+  p.islandKey = null;
+}
+
 function buildRoadMesh(p) {
   p.onDispose = disposePiece;
+  if (p.ra && !p.islandKey) addIsland(p);
   if (p.big) { p.meshes = new Map(); return; } // byggs i bitar nära spelaren
   p.mesh = roadMesh(p, 0, p.N - 1);
 }
@@ -288,7 +316,7 @@ const signPostMat = toon('#56636f');
 // beskriv vägval från en ändpunkt: pil (vänster/rakt/höger) och vart vägen leder
 function describeOptions(refHeading, opts) {
   return opts.map((c) => {
-    const q = c.q, f = c.idx + c.dir * 30, i = Math.max(0, Math.min(q.N - 1, Math.round(f)));
+    const q = c.q, f = c.idx + c.dir * 40, i = Math.max(0, Math.min(q.N - 1, Math.round(f)));
     const ex = q.X[Math.round(c.idx)], ez = q.Z[Math.round(c.idx)];
     const rel = wrapA(bearingTo(ex, ez, q.X[i], q.Z[i]) - refHeading);
     const arrow = rel > 0.25 ? '←' : rel < -0.25 ? '→' : '↑';
@@ -762,6 +790,7 @@ function disposePiece(p) {
   if (p.mesh) { scene.remove(p.mesh); p.mesh.geometry.dispose(); p.mesh = null; }
   if (p.meshes) { for (const m of p.meshes.values()) { scene.remove(m); m.geometry.dispose(); } p.meshes.clear(); }
   if (p.sign) { scene.remove(p.sign); p.sign = null; }
+  removeIsland(p);
   for (const k of [...chunks.keys()]) if (chunks.get(k).p === p) freeChunk(k);
 }
 function hookWorld() {
@@ -939,7 +968,7 @@ setTimeout(() => hud.hint && hud.hint.classList.add('fade'), 5000);
 //  Fysik
 // ============================================================
 const RS = {}, RA = {};
-let wasOnBig = false;
+let wasOnBig = false, lastRoadHeading = 0;
 
 function step(dt) {
   let steer = (input.right || input.keyR ? 1 : 0) - (input.left || input.keyL ? 1 : 0) + input.drag;
@@ -947,7 +976,9 @@ function step(dt) {
 
   world.roadHere(RS);
   const target = RS.heading - steer * CFG.maxTurn;
-  state.heading += wrapA(target - state.heading) * Math.min(1, dt * (state.grounded ? 3 : 1));
+  // i snäva kurvor (rondeller) följer man vägen snabbare
+  const curv = Math.abs(wrapA(world.roadAhead(3, RA).heading + (world.net.dir < 0 ? Math.PI : 0) - RS.heading));
+  state.heading += wrapA(target - state.heading) * Math.min(1, dt * (state.grounded ? 3 + curv * 40 : 1));
 
   if (input.jumpQueued) {
     input.jumpQueued = false;
@@ -971,8 +1002,15 @@ function step(dt) {
   state.time += dt;
 
   // vilken väg är vi på? (delningar, korsningar och stora vägen)
-  world.update(state.x, state.z, state.heading, dt);
+  world.update(state.x, state.z, state.heading, dt, steer);
   world.roadHere(RS);
+  // skarp sväng (korsning, rondell): kostar fart (mindre med färdigheten Skarpa svängar)
+  const kink = Math.max(world.net.turned || 0, Math.abs(wrapA(RS.heading - lastRoadHeading)));
+  if (kink > 0.5) {
+    state.speed *= 1 - perks.turnLoss * Math.min(1, kink / (Math.PI / 2));
+    state.heading = RS.heading - steer * 0.2;
+  }
+  lastRoadHeading = RS.heading;
   // håll dig på vägen (kanterna studsar tillbaka)
   const d = RS.lat, lim = RS.hw - 0.3;
   if (Math.abs(d) > lim) {
@@ -1026,10 +1064,12 @@ function step(dt) {
 
   // tala om när vägen delar sig
   const fork = world.nextFork();
-  if (fork && fork.dist < 170 && !world.net.forkNotified.has(fork.piece.id)) {
-    world.net.forkNotified.add(fork.piece.id);
+  if (fork && fork.dist < 150 && !world.net.forkNotified.has(`${fork.piece.id}:${fork.atEnd}`)) {
+    world.net.forkNotified.add(`${fork.piece.id}:${fork.atEnd}`);
     const opts = describeOptions(RS.heading, fork.options).map(optText);
-    flash(`Vägen delar sig!\n${[...new Set(opts)].join('\n')}`, 3);
+    const round = fork.options.some((o) => o.q.ra), sharp = fork.options.some((o) => Math.abs(o.rel) > 1.1);
+    const head = round ? '⭕ Rondell! Styr mot den avfart du vill ta.' : sharp ? '⚠️ Skarp korsning – styr åt det håll du vill!' : 'Vägen delar sig!';
+    if (fork.options.length > 1 || sharp) flash(`${head}\n${[...new Set(opts)].join('\n')}`, 3.2);
   }
   // ut på stora vägen?
   if (world.net.onBig !== wasOnBig) {
@@ -1072,10 +1112,10 @@ function animateRider(dt, steer) {
 //  En vätte på kartan = 15 vättar här. Tornen gör sitt som vanligt (syns om man står nära).
 // ============================================================
 const V3 = {
-  fog: { hp: 1.6, speed: 2.6, dps: 2.5, scale: 1, color: '#eef3fa' },
-  fast: { hp: 1, speed: 4, dps: 2, scale: 0.8, color: '#ffffff' },
-  heavy: { hp: 5, speed: 1.8, dps: 5, scale: 1.4, color: '#b9c3d6' },
-  boss: { hp: 25, speed: 1.4, dps: 12, scale: 2.4, color: '#6f7d99' },
+  fog: { hp: 1.6, speed: 5, dps: 2.5, scale: 1, color: '#eef3fa' },
+  fast: { hp: 1, speed: 7, dps: 2, scale: 0.8, color: '#ffffff' },
+  heavy: { hp: 5, speed: 3.5, dps: 5, scale: 1.4, color: '#b9c3d6' },
+  boss: { hp: 25, speed: 2.6, dps: 12, scale: 2.4, color: '#6f7d99' },
 };
 const PER_ENEMY = 15;
 // profilen nedifrån och upp, så att ytorna vänder utåt (annars blir vättarna svarta)
@@ -1157,7 +1197,7 @@ function releaseGroup(e) {
   const g = { e, alive: 0, done: 0 };
   fight.groups.push(g);
   for (let k = 0; k < PER_ENEMY; k++) {
-    const i = Math.max(Math.random() * 3, fight.bi - 30 - k * 1.5 - Math.random() * 3); // alltid på vägen
+    const i = Math.max(Math.random() * 3, fight.bi - 22 - k * 1.2 - Math.random() * 3); // alltid på vägen, 45–70 m bort
     const lat = (Math.random() * 2 - 1) * (BIG_HW - 0.8);
     const p = bigPoint(i, lat);
     fight.vattar.push({ g, type: e.type, T, i, lat, x: p.x, z: p.z, y: p.y, hp: T.hp * mul, alive: true, bob: Math.random() * 6 });
@@ -1291,7 +1331,7 @@ function fightStep(dt) {
     const dP = Math.hypot(v.x - P.x, v.z - P.z);
     const ahead = v.i < f.bi + 2; // har inte passerat mig än
     let tx, tz;
-    if ((onRoad && ahead && dP < 70) || dP < 8) { tx = P.x; tz = P.z; v.i = Math.max(v.i, f.bi - dP / STEP); }
+    if ((onRoad && ahead && dP < 90) || dP < 8) { tx = P.x; tz = P.z; v.i = Math.max(v.i, f.bi - dP / STEP); }
     else { v.i += (v.T.speed / STEP) * dt; const q = bigPoint(v.i + 2, v.lat, VP); tx = q.x; tz = q.z; }
     let dx = tx - v.x, dz = tz - v.z;
     // knuffa isär så att de inte står i en hög
@@ -1428,18 +1468,9 @@ function endFight(reason) {
   document.body.classList.remove('fighting');
   fightUI.hud.hidden = true; fightUI.cross.hidden = true; fightUI.shoot.hidden = true;
   const summary = `Du besegrade ${kills} vättar. ${msg ? msg.text : ''}`;
-  if (reason === 'ko') {
-    endRun(false, false, { title: 'Du blev omkullknuffad!', note: summary });
-    return;
-  }
-  // annars: kliv upp på brädan och åk vidare på Stora vägen
-  const big = world.big;
-  const dir = Math.cos(wrapA(yaw - big.HD[bi])) >= 0 ? 1 : -1;
-  world.placeOnBig(bi, dir);
-  world.roadHere(RS);
-  Object.assign(state, { x: RS.x, z: RS.z, y: RS.y + 0.05, heading: RS.heading, speed: 9, vy: 0, grounded: true, lowTime: 0 });
-  camHeading = state.heading;
-  flash(`${reason === 'done' ? 'Vågen är över!' : 'Striden avslutad.'}\n${summary}`, 4);
+  const title = reason === 'ko' ? 'Du blev omkullknuffad!' : reason === 'done' ? 'Vågen är över!' : 'Striden avslutad.';
+  // efter en strid: tillbaka till kartan
+  endRun(reason === 'quit', false, { title, note: summary, toMap: true });
 }
 
 // ---------- framme vid tornet: stanna och se det byggas ----------
@@ -1584,6 +1615,7 @@ function resetRun(start, heading, target) {
   const s0 = world.roadHere({});
   Object.assign(state, { x: s0.x, z: s0.z, y: s0.y, heading: s0.heading });
   camHeading = state.heading;
+  lastRoadHeading = s0.heading;
   updateCamera(0, true);
   updateWorld(0, true);
   for (let i = 0; i < 60 && updateProps(20) > 0; i++);
@@ -1616,7 +1648,7 @@ function resumeGame() { mode = 'play'; last = performance.now(); show('play'); }
 
 function endRun(quit, arrived = false, fightInfo = null) {
   if (mode !== 'play' && mode !== 'pause') return;
-  if (fight) { const k = fight.kills; endFight('quit'); fightInfo = fightInfo || { title: 'Rundan avslutad', note: `Du besegrade ${k} vättar.` }; }
+  if (fight) { endFight('quit'); return; }
   arrival = null;
   const meters = Math.floor(state.distance);
   const gain = Math.floor(meters * POINTS_PER_METER * perks.pointsFactor);
@@ -1642,6 +1674,12 @@ function endRun(quit, arrived = false, fightInfo = null) {
       ? `${journey.name} är byggt. Du står nu vid tornet.`
       : `${fmtDist(res ? res.left : 0)} kvar till tornet. Medan du var på väg kommer en våg – nästa gång fortsätter du från där du kom.`;
     journey = null;
+  }
+  if (fightInfo && fightInfo.toMap) {
+    mode = 'menu';
+    worldMap.notify(`${fightInfo.title} ${fightInfo.note} (+${gain} p för sträckan)`, fightInfo.title !== 'Du blev omkullknuffad!');
+    show('map');
+    return;
   }
   $('overDist').textContent = `${meters} m`;
   $('overGain').textContent = gain;

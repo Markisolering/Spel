@@ -41,10 +41,13 @@ export const SKILLS = [
   { id: 'curve', name: 'Kurvteknik', icon: '↪️', pos: { col: 0.5, row: 2 }, requires: { id: 'wheels', level: 1 },
     desc: 'Tappa mindre fart när du nuddar kantstenen.',
     levels: [{ cost: 160, text: 'Halva farttappet' }, { cost: 340, text: 'Nästan inget farttapp' }] },
-  { id: 'slopeSense', name: 'Backkänsla', icon: '⛰️', pos: { col: 0.5, row: 3 }, requires: { id: 'curve', level: 1 },
+  { id: 'carve', name: 'Skarpa svängar', icon: '🔀', pos: { col: 0.5, row: 3 }, requires: { id: 'curve', level: 1 },
+    desc: 'Sväng skarpt i korsningar och rondeller utan att tappa så mycket fart.',
+    levels: [{ cost: 250, text: 'Halva farttappet i skarpa svängar' }, { cost: 500, text: 'Nästan inget farttapp' }] },
+  { id: 'slopeSense', name: 'Backkänsla', icon: '⛰️', pos: { col: 0.5, row: 4 }, requires: { id: 'carve', level: 1 },
     desc: 'Få ut mer fart av nedförsbackarna.',
     levels: [{ cost: 380, text: '+12 % fart i nedförsbackar' }, { cost: 700, text: '+24 % fart i nedförsbackar' }] },
-  { id: 'pointHunter', name: 'Poängjägare', icon: '⭐', pos: { col: 0.5, row: 4 }, requires: { id: 'slopeSense', level: 1 },
+  { id: 'pointHunter', name: 'Poängjägare', icon: '⭐', pos: { col: 0.5, row: 5 }, requires: { id: 'slopeSense', level: 1 },
     desc: 'Mer poäng för varje meter.',
     levels: [{ cost: 700, text: '+20 % poäng' }, { cost: 1200, text: '+40 % poäng' }] },
 
@@ -123,6 +126,7 @@ export function effects(p) {
     dragFactor: [1, 0.75, 0.55][L('aero')],
     landingBoost: 2 * L('landing'),
     curbLoss: [1, 0.5, 0.15][L('curve')],
+    turnLoss: [0.5, 0.25, 0.08][L('carve')],   // fart som tappas i en 90-graderssväng
     downhillFactor: 1 + 0.12 * L('slopeSense'),
     pointsFactor: 1 + 0.2 * L('pointHunter'),
   };

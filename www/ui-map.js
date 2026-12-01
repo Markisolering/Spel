@@ -528,6 +528,8 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       saveProgress(progress);
       return res;
     },
+    // visa ett meddelande på kartan (t.ex. efter en strid)
+    notify(text, won = true) { message = { won, text }; sel = null; },
     // strid i skejtvyn: vågen körs i bakgrunden och vättarna stannar där jag står
     fight: {
       begin(pathD, onArrive) { intercept = { d: pathD, onArrive }; if (!run) startWave(false); },

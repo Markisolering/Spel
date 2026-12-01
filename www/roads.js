@@ -6,9 +6,9 @@ const KEY = 'spel.roads';
 export function loadRoadStore() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (s && s.v === 1) return s;
+    if (s && s.v === 2) return s; // version 2: städat vägnät (äldre vägar slängs en gång)
   } catch { /* ignoreras */ }
-  return { v: 1, next: 1, pieces: {}, side: [] };
+  return { v: 2, next: 1, pieces: {}, side: [] };
 }
 
 let saveTimer = 0;
