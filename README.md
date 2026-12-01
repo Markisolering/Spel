@@ -25,6 +25,13 @@ på kartan. Vid delningar nära Stora vägen leder en gren dit.
 Dra för att sikta, tryck *Skjut*, kliv åt sidan med ◀ ▶. Man har 100 hp. Vapnen finns i färdighetsträdets
 Vapen-gren (Kottar → Bättre kast → Slangbella → Fyrverkeripistol). Tornen skjuter som vanligt.
 
+**Garage** (`www/garage.js`): skateboard (ger poäng för sträckan), krossmotorcykel (kör överallt på land,
+bensin) och amfibiebåt (vägar på land, fritt i havet, bensin). Köp bensin, större tank och bensinsnålhet.
+
+**Kartan:** fyra torn per ruta (tryck på rätt del av rutan). Vättarna kommer från havet längs sjövägen;
+sjötorn (Sjömina, Bojkanon) byggs i vattnet. Fler städer (Hamnstad, Ängby, Skogsby, Öby) och miljöer
+(björkskog, blomsteräng, våtmark). I utvecklarläget finns ⏮ ⏭ för att byta våg.
+
 **Styrning:** ◀ ▶ eller svep åt sidan för att svänga, tryck på skärmen eller *Hoppa* för att hoppa, *Skjut* (eller ↓) för att sparka fart.
 På dator: piltangenter/A D och mellanslag.
 

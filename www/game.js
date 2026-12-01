@@ -8,9 +8,10 @@ import { outlineMaterial, addOutline } from './outline.js';
 import { createSky } from './sky.js';
 import { createRider } from './rider.js';
 import { createPost } from './post.js';
-import { createWorld, HW, BIG_HW, FLAT, STEP, REGION_LABEL, regionAt, baseH, makeDepthTexture, HOME } from './world.js';
-import { M_PER_CELL, parseCell, COLS, ROWS, PATH } from './mapdata.js';
-import { fmtDist } from './ui-map.js';
+import { createWorld, HW, BIG_HW, FLAT, STEP, REGION_LABEL, regionAt, baseH, makeDepthTexture, HOME, townAt } from './world.js';
+import { M_PER_CELL, parseCell, COLS, ROWS, PATH, towerXY } from './mapdata.js';
+import { garageOf, selectedVehicle, canStart, renderGarage, ecoFactor, tankSize } from './garage.js';
+import { fmtDist, isSeaTower } from './ui-map.js';
 import { loadRoadStore } from './roads.js';
 let roadStore = null;
 import { POINTS_PER_METER, loadProgress, saveProgress, effects, weaponOf } from './skills.js';
@@ -133,6 +134,8 @@ const PAL = {
   verge: C('#a9c955'), village: C('#86b64a'), yard: C('#ddd3a8'),
   forest: C('#4f7f30'), forestDark: C('#3d6a28'), hills: C('#a2c25a'), hillsDry: C('#c4c46c'),
   rock: C('#9b968a'), rockDark: C('#7d786e'), snow: C('#f4f6f8'),
+  birch: C('#a3cf62'), swamp: C('#7d9460'), swampDark: C('#5f7448'), pond: C('#5d8fa8'),
+  lavender: C('#a77fd0'), poppy: C('#e0553c'),
 };
 const tmpC = new THREE.Color();
 
@@ -149,6 +152,15 @@ function terrainColor(x, z, h, d, reg) {
   }
   if (reg === 'mountain') return tmpC.copy(PAL.rock).lerp(PAL.rockDark, n1).lerp(PAL.hills, Math.max(0, 0.5 - n2) * 0.8);
   if (reg === 'forest') return tmpC.copy(PAL.forest).lerp(PAL.forestDark, n1);
+  if (reg === 'birch') return tmpC.copy(PAL.birch).lerp(PAL.meadowDark, n1 * 0.45);
+  if (reg === 'swamp') { tmpC.copy(PAL.swamp).lerp(PAL.swampDark, n1); if (n2 > 0.7) tmpC.lerp(PAL.pond, 0.85); return tmpC; }
+  if (reg === 'flowers') {
+    // blomsteräng: rader av lavendel och vallmo
+    tmpC.copy(PAL.meadow).lerp(PAL.meadow2, n1);
+    const row = Math.sin(x * 0.5 + Math.sin(z * 0.01) * 4);
+    if (row > 0.35) tmpC.lerp(n2 > 0.5 ? PAL.lavender : PAL.poppy, 0.75);
+    return tmpC;
+  }
   if (reg === 'hills') return tmpC.copy(PAL.hills).lerp(PAL.hillsDry, n1).lerp(PAL.meadowDark, Math.max(0, n2 - 0.6));
   // ängar (och byn): ljust gröna med fläckar och gula blommor
   tmpC.copy(PAL.meadow).lerp(PAL.meadow2, n1).lerp(PAL.meadowDark, Math.max(0, n2 - 0.5) * 0.9);
@@ -288,7 +300,7 @@ function addIsland(p) {
   const curb = new THREE.Mesh(new THREE.CylinderGeometry(11.8, 12, 0.5, 32), islandCurb); curb.position.y = 0.2;
   const grass = new THREE.Mesh(new THREE.CylinderGeometry(11.4, 11.4, 0.6, 32), islandGrass); grass.position.y = 0.3;
   addOutline(curb, 0.03);
-  const trunk = new THREE.Mesh(trunkGeo, MAT.trunk); trunk.scale.set(0.45, 4, 0.45); trunk.position.y = 2.4;
+  const trunk = new THREE.Mesh(trunkGeo, toon('#6e4b2e')); trunk.scale.set(0.45, 4, 0.45); trunk.position.y = 2.4;
   const crown = new THREE.Mesh(crownGeo, MAT.crown); crown.material = toon('#6fab3a'); crown.scale.set(3.4, 2.6, 3.4); crown.position.y = 5.6; addOutline(crown, 0.04);
   g.add(curb, grass, trunk, crown);
   g.position.set(p.ra[0], y, p.ra[1]);
@@ -311,7 +323,7 @@ function buildRoadMesh(p) {
 }
 
 // Vägvisare vid en delning: pilar och vad man kommer till
-const REGION_COLORS = { beach: '#d9a441', grass: '#5d9a32', forest: '#2f5e2c', hills: '#8a8f3a', mountain: '#6b6f78', peak: '#8f96a3', village: '#c8553a', sea: '#2f78c4', deep: '#2f78c4', big: '#9a6b3a' };
+const REGION_COLORS = { birch: '#7fae3c', flowers: '#9a5fd0', swamp: '#5f7448', beach: '#d9a441', grass: '#5d9a32', forest: '#2f5e2c', hills: '#8a8f3a', mountain: '#6b6f78', peak: '#8f96a3', village: '#c8553a', sea: '#2f78c4', deep: '#2f78c4', big: '#9a6b3a' };
 const signPostMat = toon('#56636f');
 // beskriv vägval från en ändpunkt: pil (vänster/rakt/höger) och vart vägen leder
 function describeOptions(refHeading, opts) {
@@ -455,7 +467,7 @@ const tuftGeo = (() => {
 })();
 
 const MAT = {
-  wall: toon('#ffffff', { map: wallTexture() }), roof: toon('#ffffff'), trunk: toon('#6e4b2e'), crown: toon('#ffffff'),
+  wall: toon('#ffffff', { map: wallTexture() }), roof: toon('#ffffff'), trunk: toon('#ffffff'), crown: toon('#ffffff'),
   pole: toon('#56636f'), lamp: toon('#3a444e'), rail: toon('#efece4'), hull: toon('#ffffff'),
   tuft: toon('#ffffff', { map: tuftTexture(), alphaTest: 0.5, side: THREE.DoubleSide }),
   umbrella: toon('#ffffff', { side: THREE.DoubleSide }), umbPole: toon('#f2f0ea'),
@@ -501,11 +513,15 @@ const TUFTS = COLORS(['#ffffff', '#e8f0d8', '#f5f0c8', '#d8e8c0']);
 const UMBRELLAS = COLORS(['#e5533d', '#f2b632', '#3f8fd8', '#ffffff', '#45b58f']);
 const NEEDLES = COLORS(['#2f5e2c', '#3a6d31', '#457a36', '#2a5228']);
 const ROCKS = COLORS(['#9a958b', '#878278', '#aba69b', '#767168']);
+const TRUNK = new THREE.Color('#6e4b2e'), BIRCH_BARK = new THREE.Color('#f1ede2');
+const BIRCH_LEAVES = COLORS(['#8fbf3f', '#a6cf4f', '#bcd95f', '#c9df6f', '#d8e88a']);
+const FLOWERS = COLORS(['#b48ae0', '#e05a48', '#f2d43a', '#ffffff', '#e07ab8']);
+const REEDS = COLORS(['#8a8a4a', '#9b9a55', '#7d8a45']);
 const WOOD = new THREE.Color('#8a6a48'), BARN_RED = new THREE.Color('#b0382c'), BARN_ROOF = new THREE.Color('#3b3634');
 
 // gran: stam och tre koner
 function addConifer(trunkPool, conePool, x, z, sc, r, y = world.terrainH(x, z)) {
-  trunkPool.add(mat(x, y + 0.8 * sc, z, 0.22 * sc, 1.6 * sc, 0.22 * sc));
+  trunkPool.add(mat(x, y + 0.8 * sc, z, 0.22 * sc, 1.6 * sc, 0.22 * sc), TRUNK);
   const col = NEEDLES[Math.floor(r() * NEEDLES.length)];
   for (let i = 0; i < 3; i++) {
     const w = (1.9 - i * 0.5) * sc, hh = (2.6 - i * 0.4) * sc;
@@ -523,16 +539,16 @@ function mat(x, y, z, sx, sy, sz, ry = 0, rx = 0, rz = 0) {
   return m4.compose(v3.set(x, y, z), q, s3.set(sx, sy, sz));
 }
 
-function addTree(trunkPool, crownPool, x, z, sc, r) {
+function addTree(trunkPool, crownPool, x, z, sc, r, birch = false) {
   const y = world.terrainH(x, z);
   const lean = (r() - 0.5) * 0.3;
-  trunkPool.add(mat(x, y + 1.6 * sc, z, 0.28 * sc, 3.4 * sc, 0.28 * sc, 0, 0, lean));
+  trunkPool.add(mat(x, y + 1.6 * sc, z, (birch ? 0.2 : 0.28) * sc, 3.4 * sc, (birch ? 0.2 : 0.28) * sc, 0, 0, lean), birch ? BIRCH_BARK : TRUNK);
   const top = y + 3.6 * sc;
   for (let i = 0; i < 9; i++) {
     const layer = i < 4 ? 0 : i < 7 ? 1 : 2;
     const a = r() * Math.PI * 2, rad = [2.0, 1.3, 0.5][layer] * (0.7 + r() * 0.5) * sc;
     const s = [1.5, 1.4, 1.3][layer] * (0.8 + r() * 0.4) * sc;
-    const col = LEAVES[Math.min(4, layer * 2 + Math.floor(r() * 2))];
+    const col = (birch ? BIRCH_LEAVES : LEAVES)[Math.min(4, layer * 2 + Math.floor(r() * 2))];
     crownPool.add(mat(x + Math.cos(a) * rad - lean * 3 * sc, top + (layer * 0.9 + r() * 0.4) * sc, z + Math.sin(a) * rad, s * 1.2, s * 0.8, s * 1.1, r() * 3), col);
   }
 }
@@ -616,6 +632,22 @@ function buildChunk(p, c) {
     }
   }
 
+  // björkskogen: vita björkar längs vägen
+  if (region === 'birch') {
+    for (let k = 0; k < 6; k++) {
+      const a = at(pick(), (r() < 0.5 ? -1 : 1) * (hw + 4 + r() * 16));
+      if (clearOfRoads(a.x, a.z, FLAT + 1, p)) addTree(pools.cTrunk, pools.cCrown, a.x, a.z, 0.8 + r() * 0.4, r, true);
+    }
+  }
+  // blomsterängen och våtmarken: färgglada blommor / vass
+  if (region === 'flowers' || region === 'swamp') {
+    for (let k = 0; k < 22; k++) {
+      const a = at(pick(), (r() < 0.5 ? -1 : 1) * (hw + 2.6 + r() * 14));
+      if (!clearOfRoads(a.x, a.z, HW + 2.4, p)) continue;
+      const y = world.terrainH(a.x, a.z), sc = region === 'swamp' ? 1 + r() * 1.2 : 0.5 + r() * 0.4;
+      pools.tuft.add(mat(a.x, y - 0.05, a.z, sc * (region === 'swamp' ? 0.7 : 1.4), sc, sc * 1.2, r() * 3), (region === 'swamp' ? REEDS : FLOWERS)[Math.floor(r() * 5) % (region === 'swamp' ? 3 : 5)]);
+    }
+  }
   // skogen: granar och lövträd tätt längs vägen
   if (region === 'forest') {
     for (let k = 0; k < 6; k++) {
@@ -706,6 +738,10 @@ function buildTile(ti, tj) {
       pools.tRoof.add(mat(x, y + ht + rh / 2, z, w * 1.2, rh, dep * 1.2, ry), ROOFS[Math.floor(r() * ROOFS.length)]);
     }
   }
+  if (region === 'birch') {
+    for (let k = 0; k < 7; k++) { const { x, z } = rp(); if (clearOfRoads(x, z, FLAT + 3)) addTree(pools.tTrunk, pools.tCrown, x, z, 0.8 + r() * 0.5, r, true); }
+  }
+  if (region === 'swamp' && r() < 0.5) { const { x, z } = rp(); if (clearOfRoads(x, z, FLAT + 4)) addTree(pools.tTrunk, pools.tCrown, x, z, 0.7 + r() * 0.3, r, r() < 0.5); }
   if (region === 'forest') {
     for (let k = 0; k < 8; k++) {
       const { x, z } = rp();
@@ -809,15 +845,15 @@ const towerGroup = new THREE.Group();
 scene.add(towerGroup);
 const stoneMat = toon('#cfc6b4'), roofMatT = toon('#c4532f'), woodMat = toon('#9a7550'), flagMat = toon('#ff8a1f', { side: THREE.DoubleSide });
 const beaconMat = new THREE.MeshBasicMaterial({ color: '#ffb02e', transparent: true, opacity: 0.6, depthWrite: false, fog: false, blending: THREE.AdditiveBlending });
-const TOWER_COLORS = { sling: '#c97a3a', water: '#3f8fd8', light: '#ffd23f', fire: '#ff6a2a' };
+const TOWER_COLORS = { sling: '#c97a3a', water: '#3f8fd8', light: '#ffd23f', fire: '#ff6a2a', mine: '#55606e', buoy: '#d64545' };
 let arrivalTower = null;
 function buildTowers(targetKey, builtNow = null) {
   for (const c of [...towerGroup.children]) towerGroup.remove(c);
   arrivalTower = null;
   const towers = (progress.td && progress.td.towers) || {};
   for (const [key, t] of Object.entries(towers)) {
-    const { c, r } = parseCell(key);
-    const x = (c + 0.5) * M_PER_CELL, z = (r + 0.5) * M_PER_CELL, y = Math.max(1, baseH(x, z));
+    const tp = towerXY(key);
+    const x = tp.x * M_PER_CELL, z = tp.y * M_PER_CELL, y = isSeaTower(t.type) ? 0 : Math.max(1, baseH(x, z));
     const g = new THREE.Group();
     g.position.set(x, y, z);
     if (t.built || key === builtNow) {
@@ -882,6 +918,117 @@ const state = {
   grounded: true, distance: 0, crouch: 0, air: 0, time: 0,
   kicksLeft: 0, kickT: 0, lowTime: 0, kickHinted: false,
 };
+
+// ============================================================
+//  Fordon: skateboard, krossmotorcykel och amfibiebåt
+// ============================================================
+const garage = garageOf(progress);
+let veh = selectedVehicle(progress);
+const vehicleModels = (() => {
+  const T = (c) => toon(c);
+  const part = (g, geo, m, x, y, z, sx = 1, sy = 1, sz = 1, rot = null, ol = 0.012) => {
+    const mesh = new THREE.Mesh(geo, m); mesh.position.set(x, y, z); mesh.scale.set(sx, sy, sz);
+    if (rot) mesh.rotation.set(...rot);
+    mesh.castShadow = true; if (ol) addOutline(mesh, ol, 'center'); g.add(mesh); return mesh;
+  };
+  const box = new THREE.BoxGeometry(1, 1, 1), cyl = new THREE.CylinderGeometry(1, 1, 1, 18);
+  // krossmotorcykel: röd ram, stora knobbiga hjul
+  const moto = new THREE.Group();
+  for (const z of [-0.75, 0.7]) part(moto, cyl, T('#26272b'), 0, 0.36, z, 0.36, 0.16, 0.36, [0, 0, Math.PI / 2]);
+  for (const z of [-0.75, 0.7]) part(moto, cyl, T('#b9c2cb'), 0, 0.36, z, 0.14, 0.18, 0.14, [0, 0, Math.PI / 2], 0);
+  part(moto, box, T('#e5533d'), 0, 0.72, 0, 0.26, 0.22, 1.1);
+  part(moto, box, T('#e5533d'), 0, 0.9, -0.38, 0.32, 0.2, 0.45);       // tank
+  part(moto, box, T('#2b2d33'), 0, 0.9, 0.25, 0.28, 0.1, 0.6);         // sadel
+  part(moto, box, T('#b9c2cb'), 0, 0.85, -0.68, 0.06, 0.6, 0.06, [0.35, 0, 0]); // gaffel
+  part(moto, box, T('#2b2d33'), 0, 1.15, -0.78, 0.7, 0.05, 0.05);      // styre
+  part(moto, box, T('#f2f2ee'), 0, 0.62, -0.95, 0.26, 0.06, 0.3);      // stänkskärm
+  // amfibiebåt: orange skrov med vita kanter, vindruta och hjul
+  const boat = new THREE.Group();
+  part(boat, box, T('#f08a2a'), 0, 0.35, 0.1, 1.3, 0.55, 2.6);
+  part(boat, new THREE.ConeGeometry(0.75, 1.1, 4), T('#f08a2a'), 0, 0.35, -1.6, 1.25, 1, 0.5, [-Math.PI / 2, Math.PI / 4, 0]);
+  part(boat, box, T('#f4f1ea'), 0, 0.66, 0.1, 1.36, 0.08, 2.66);
+  part(boat, box, T('#9fd3ec'), 0, 0.95, -0.55, 1.1, 0.5, 0.06, [-0.35, 0, 0]);
+  for (const [x, z] of [[-0.68, -0.8], [0.68, -0.8], [-0.68, 0.9], [0.68, 0.9]]) part(boat, cyl, T('#26272b'), x, 0.22, z, 0.26, 0.14, 0.26, [0, 0, Math.PI / 2]);
+  moto.visible = boat.visible = false;
+  rider.tilt.add(moto, boat);
+  return { moto, boat };
+})();
+function applyVehicle() {
+  veh = selectedVehicle(progress);
+  rider.board.visible = veh.id === 'skate';
+  vehicleModels.moto.visible = veh.id === 'moto';
+  vehicleModels.boat.visible = veh.id === 'boat';
+}
+applyVehicle();
+const RIDER_Y = { skate: 0, moto: 0.55, boat: 0.32 };
+
+// bensin: liter per km
+function burnFuel(meters, inWater) {
+  if (!veh.fuel) return;
+  const rate = inWater ? veh.water : veh.land;
+  garage.fuel = Math.max(0, garage.fuel - meters / 1000 * rate * ecoFactor(garage));
+}
+const inWaterAt = (x, z) => baseH(x, z) < 0.25;
+
+// fri körning (motorcykeln överallt på land, båten i vattnet)
+function stepFree(dt) {
+  let steer = (input.right || input.keyR ? 1 : 0) - (input.left || input.keyL ? 1 : 0) + input.drag;
+  steer = Math.max(-1, Math.min(1, steer));
+  const water = inWaterAt(state.x, state.z);
+  const reg = regionAt(state.x, state.z);
+  const nr = world.nearestRoad(state.x, state.z, 12);
+  const onRoad = !!(nr.piece && nr.d < nr.piece.hw);
+  state.heading -= steer * (veh.id === 'boat' ? 0.9 : 1.5) * dt * Math.min(1, 0.4 + state.speed / 10);
+  // gasen: automatisk så länge det finns bensin
+  const rough = { forest: 0.7, birch: 0.75, mountain: 0.6, peak: 0.5, swamp: 0.55, hills: 0.85 }[reg] || 1;
+  const top = veh.id === 'boat' ? (water ? veh.max : 6) : onRoad ? veh.roadMax : veh.max * rough;
+  if (garage.fuel > 0) state.speed += Math.sign(top - state.speed) * Math.min(Math.abs(top - state.speed), 7 * dt);
+  else state.speed = Math.max(0, state.speed - 5 * dt);
+  // hopp (motorcykeln)
+  if (input.jumpQueued) { input.jumpQueued = false; if (state.grounded && veh.id === 'moto') { state.vy = CFG.jumpSpeed; state.grounded = false; state.crouch = 1; } }
+  // dit man kan köra: motorcykeln inte ut i vattnet, båten inte upp på land utanför vägarna
+  const ok = (x, z) => {
+    if (x < 50 || z < 50 || x > COLS * M_PER_CELL - 50 || z > ROWS * M_PER_CELL - 50) return veh.id === 'boat' && inWaterAt(x, z);
+    if (veh.id === 'moto') return !inWaterAt(x, z);
+    if (baseH(x, z) < 2.4) return true;
+    const n = world.nearestRoad(x, z, 10);
+    return !!(n.piece && n.d < n.piece.hw);
+  };
+  const step = state.speed * dt;
+  const nx = state.x - Math.sin(state.heading) * step, nz = state.z - Math.cos(state.heading) * step;
+  if (ok(nx, nz)) { state.x = nx; state.z = nz; state.distance += step; burnFuel(step, water); }
+  else {
+    // studsa längs kanten: vrid mot det håll där det går att köra
+    const L = ok(state.x - Math.sin(state.heading + 0.5) * 4, state.z - Math.cos(state.heading + 0.5) * 4);
+    state.heading += (L ? 1 : -1) * 2.2 * dt;
+    state.speed *= 1 - 2 * dt;
+    if (!state.edgeHinted) { state.edgeHinted = true; flash(veh.id === 'moto' ? 'Motorcykeln kan inte köra i vattnet!' : 'Båten kan bara köra på vägarna på land.', 1.6); }
+  }
+  state.time += dt;
+  // höjd
+  const ground = veh.id === 'boat' ? Math.max(0.05, world.terrainH(state.x, state.z)) : world.terrainH(state.x, state.z) + 0.02;
+  if (state.grounded) { state.vy = 0; state.y += (ground - state.y) * Math.min(1, dt * 12); if (water) state.y = 0.05 + Math.sin(state.time * 2) * 0.06; }
+  else { state.vy -= CFG.gravity * dt; state.y += state.vy * dt; if (state.y <= ground) { state.y = ground; state.grounded = true; state.vy = 0; } }
+  world.stream(state.x, state.z);
+  // båten kör upp på en väg på land: följ vägen
+  if (veh.id === 'boat' && !water && onRoad && baseH(state.x, state.z) > 1.6 && world.attach(state.x, state.z, state.heading, 10)) {
+    state.free = false; lastRoadHeading = world.roadHere(RS).heading; flash('Upp på vägen!', 1.2);
+  }
+  commonChecks(dt);
+  if (mode === 'play') animateRider(dt, steer);
+}
+
+// gemensamt för båda körsätten: framme vid tornet? slut på farten/bensinen?
+function commonChecks(dt) {
+  if (journey && !arrival && Math.hypot(journey.x - state.x, journey.z - state.z) < ARRIVE) { startArrival(); return; }
+  if (state.grounded && state.speed < 0.4) {
+    state.lowTime += dt;
+    if (veh.fuel && garage.fuel <= 0 && !state.fuelHinted) { state.fuelHinted = true; flash('Bensinen är slut!', 2); }
+    if (state.kicksLeft > 0 && !state.kickHinted) { state.kickHinted = true; flash('Tryck Sparka för att få fart!', 2); }
+    if (state.lowTime > (state.kicksLeft > 0 ? 3 : 1.2)) endRun(false);
+  } else state.lowTime = 0;
+  if (state.speed > 3) state.kickHinted = false;
+}
 
 // ============================================================
 //  Styrning: knappar, tangentbord och touch
@@ -1000,6 +1147,7 @@ function step(dt) {
   state.z += -Math.cos(state.heading) * state.speed * dt;
   state.distance += state.speed * dt;
   state.time += dt;
+  burnFuel(state.speed * dt, false);
 
   // vilken väg är vi på? (delningar, korsningar och stora vägen)
   world.update(state.x, state.z, state.heading, dt, steer);
@@ -1013,6 +1161,11 @@ function step(dt) {
   lastRoadHeading = RS.heading;
   // håll dig på vägen (kanterna studsar tillbaka)
   const d = RS.lat, lim = RS.hw - 0.3;
+  // båten kan köra av vägen ner i vattnet (där det är strand eller hav bredvid)
+  if (veh.id === 'boat' && Math.abs(d) > lim && steer * Math.sign(d) > 0.3) {
+    const sg = Math.sign(d), ox = RS.x + Math.cos(RS.heading) * sg * (lim + 5), oz = RS.z - Math.sin(RS.heading) * sg * (lim + 5);
+    if (baseH(ox, oz) < 2.4) { state.free = true; state.x = ox; state.z = oz; flash('Ut i vattnet!', 1.2); animateRider(dt, steer); return; }
+  }
   if (Math.abs(d) > lim) {
     const sgn = Math.sign(d);
     state.x = RS.x + Math.cos(RS.heading) * sgn * lim;
@@ -1028,8 +1181,15 @@ function step(dt) {
     const ahead = world.roadAhead(1, RA).y + (RS.piece.big ? 0.05 : 0.02);
     // backar: nedför ger fart, uppför bromsar. Rullmotstånd och luftmotstånd bromsar alltid.
     const slope = ahead - ground;
-    state.speed -= slope * CFG.slopeEffect * (slope < 0 ? perks.downhillFactor : 1) * dt;
-    if (state.speed > 0) state.speed -= (CFG.rollFriction * perks.rollFactor + CFG.drag * perks.dragFactor * state.speed * state.speed) * dt;
+    if (veh.fuel) {
+      // motorfordon: gasar själv upp till toppfarten så länge det finns bensin
+      state.speed -= slope * CFG.slopeEffect * 0.3 * dt;
+      if (garage.fuel > 0) state.speed += Math.sign(veh.roadMax - state.speed) * Math.min(Math.abs(veh.roadMax - state.speed), 6 * dt);
+      else state.speed -= 4 * dt;
+    } else {
+      state.speed -= slope * CFG.slopeEffect * (slope < 0 ? perks.downhillFactor : 1) * dt;
+      if (state.speed > 0) state.speed -= (CFG.rollFriction * perks.rollFactor + CFG.drag * perks.dragFactor * state.speed * state.speed) * dt;
+    }
     const vyGround = (ground - state.y) / dt;
     if (vyGround < state.vy - CFG.gravity * dt * 6 && state.speed > 20) {
       state.grounded = false;
@@ -1051,16 +1211,8 @@ function step(dt) {
   }
   state.speed = Math.max(0, Math.min(CFG.maxSpeed, state.speed));
 
-  // framme vid tornet?
-  if (journey && !arrival && Math.hypot(journey.x - state.x, journey.z - state.z) < ARRIVE) { startArrival(); return; }
-
-  // farten slut? då är rundan över (lite längre väntan om man har skjut kvar)
-  if (state.grounded && state.speed < 0.4) {
-    state.lowTime += dt;
-    if (state.kicksLeft > 0 && !state.kickHinted) { state.kickHinted = true; flash('Tryck Sparka för att få fart!', 2); }
-    if (state.lowTime > (state.kicksLeft > 0 ? 3 : 1.2)) { endRun(false); return; }
-  } else state.lowTime = 0;
-  if (state.speed > 3) state.kickHinted = false;
+  commonChecks(dt);
+  if (mode !== 'play' || arrival) return;
 
   // tala om när vägen delar sig
   const fork = world.nextFork();
@@ -1089,7 +1241,7 @@ function animateRider(dt, steer) {
   r.tilt.rotation.x = state.grounded ? 0 : Math.max(-0.35, Math.min(0.35, -state.vy * 0.03));
   state.crouch = Math.max(0, state.crouch - dt * 3);
   const bend = 0.1 + state.crouch * 0.22 + (state.grounded ? Math.sin(state.distance * 0.5) * 0.015 : 0);
-  r.body.position.y = -bend;
+  r.body.position.y = -bend + RIDER_Y[veh.id];
   r.legs.forEach((l) => { l.scale.y = 1 - bend * 0.55; });
   // skjut: bakre foten trycker bakåt mot marken
   const kp = state.kickT > 0 ? Math.sin((1 - state.kickT / 0.6) * Math.PI) : 0;
@@ -1161,25 +1313,33 @@ function updateFightCamera(dt) {
 }
 
 function bigPoint(i, lat, out = {}) {
-  const big = world.big, f = Math.max(0, Math.min(big.N - 1.001, i));
+  const big = fight ? fight.route : world.big, f = Math.max(0, Math.min(big.N - 1.001, i));
   big.sample(f, out);
   out.x += Math.cos(out.heading) * lat; out.z -= Math.sin(out.heading) * lat;
   return out;
 }
-const pathDOf = (bi) => PATH.seg[1] + (bi / (world.big.N - 1)) * (PATH.len - PATH.seg[1]);
+const pathDOf = (bi, route) => route.sea ? bi * STEP / M_PER_CELL
+  : PATH.seg[PATH.landIdx] + (bi / (world.big.N - 1)) * (PATH.len - PATH.seg[PATH.landIdx]);
+// var kan man slåss? vid Stora vägen, eller ute på sjövägen med båten
+function fightSpot() {
+  const bi = world.bigIndexNear(state.x, state.z, FIGHT_RANGE);
+  if (bi !== null) return { route: world.big, i: bi };
+  if (veh.id === 'boat' && state.free) { const si = world.seaIndexNear(state.x, state.z, FIGHT_RANGE); if (si !== null) return { route: world.sea, i: si }; }
+  return null;
+}
 
 function startFight() {
   if (mode !== 'play' || fight || arrival) return;
-  const bi = world.bigIndexNear(state.x, state.z, FIGHT_RANGE);
-  if (bi === null) return;
-  const big = world.big, h = big.HD[bi];
+  const spot = fightSpot();
+  if (!spot) return;
+  const bi = spot.i, big = spot.route, h = big.HD[bi];
   const lat = Math.max(-(BIG_HW + 12), Math.min(BIG_HW + 12, (state.x - big.X[bi]) * Math.cos(h) - (state.z - big.Z[bi]) * Math.sin(h)));
   fight = {
-    bi, lat, hp: 100, max: 100, vattar: [], groups: [], pending: [], towerShots: [], lastRelease: -99, shots: [], kills: 0, cd: 0, t: 0,
+    route: big, bi, lat, hp: 100, max: 100, vattar: [], groups: [], pending: [], towerShots: [], lastRelease: -99, shots: [], kills: 0, cd: 0, t: 0,
     yaw: h + Math.PI, pitch: -0.04, weapon: weaponOf(progress), shoot: false, msgShown: false,
   };
   state.speed = 0;
-  worldMap.fight.begin(pathDOf(bi), spawnGroup);
+  worldMap.fight.begin(pathDOf(bi, big), spawnGroup);
   document.body.classList.add('fighting');
   fightUI.hud.hidden = false; fightUI.cross.hidden = false; fightUI.shoot.hidden = false; fightUI.btn.hidden = true;
   if (hud.hint) hud.hint.classList.add('fade');
@@ -1262,7 +1422,7 @@ function fx(kind, x, y, z, x2, y2, z2) {
 
 const playerPos = (out = {}) => {
   const p = bigPoint(fight.bi, fight.lat, out);
-  p.y = Math.abs(fight.lat) <= BIG_HW ? p.y + 0.05 : world.terrainH(p.x, p.z);
+  p.y = fight.route.sea ? 0.05 : Math.abs(fight.lat) <= BIG_HW ? p.y + 0.05 : Math.max(0.05, world.terrainH(p.x, p.z));
   return p;
 };
 const PP = {}, VP = {};
@@ -1274,7 +1434,7 @@ function fightStep(dt) {
   // kliv åt sidan
   const side = (input.right || input.keyR ? 1 : 0) - (input.left || input.keyL ? 1 : 0);
   // sidled räknas i förhållande till vägen; sikta åt andra hållet = byt håll på knapparna
-  const facing = Math.cos(wrapA(f.yaw - world.big.HD[f.bi])) > 0 ? 1 : -1;
+  const facing = Math.cos(wrapA(f.yaw - f.route.HD[f.bi])) > 0 ? 1 : -1;
   f.lat = Math.max(-(BIG_HW + 12), Math.min(BIG_HW + 12, f.lat + side * facing * 4 * dt));
   const P = playerPos(PP);
   state.x = P.x; state.z = P.z; state.y = P.y; state.heading = f.yaw; state.speed = 0;
@@ -1345,7 +1505,7 @@ function fightStep(dt) {
     if (dP < reach && attackers < 5) { f.hp -= v.T.dps * dt; attackers++; v.attack = true; } // nära: den skadar mig
     else v.attack = false;
     if (d > 0.01 && !(v.attack && dP < reach * 0.8)) { const sp = Math.min(d, v.T.speed * dt); v.x += dx / d * sp; v.z += dz / d * sp; }
-    v.y = world.terrainH(v.x, v.z);
+    v.y = Math.max(f.route.sea ? 0.05 : -50, world.terrainH(v.x, v.z));
     const n = world.nearestRoad(v.x, v.z, 8);
     if (n.piece && n.d < BIG_HW) v.y = Math.max(v.y, n.y + 0.05);
     // efter en stund vid mig går den vidare förbi (och det kostar mig lite hp)
@@ -1449,9 +1609,9 @@ function nearestTowerTo(x, z) {
   let best = null, bd = Infinity;
   for (const [key, t] of Object.entries((progress.td && progress.td.towers) || {})) {
     if (!t.built) continue;
-    const { c, r } = parseCell(key);
-    const tx = (c + 0.5) * M_PER_CELL, tz = (r + 0.5) * M_PER_CELL, d = Math.hypot(tx - x, tz - z);
-    if (d < bd) { bd = d; best = { x: tx, z: tz, y: Math.max(1, baseH(tx, tz)), type: t.type }; }
+    const tp = towerXY(key);
+    const tx = tp.x * M_PER_CELL, tz = tp.y * M_PER_CELL, d = Math.hypot(tx - x, tz - z);
+    if (d < bd) { bd = d; best = { x: tx, z: tz, y: isSeaTower(t.type) ? 0 : Math.max(1, baseH(tx, tz)), type: ({ mine: 'fire', buoy: 'sling' })[t.type] || t.type }; }
   }
   return best;
 }
@@ -1475,9 +1635,9 @@ function endFight(reason) {
 
 // ---------- framme vid tornet: stanna och se det byggas ----------
 function startArrival() {
-  const { c, r } = parseCell(journey.key);
-  const tx = (c + 0.5) * M_PER_CELL, tz = (r + 0.5) * M_PER_CELL;
-  arrival = { t: 0, tx, tz, ty: Math.max(1, baseH(tx, tz)), built: false, v0: state.speed };
+  const tp = towerXY(journey.key);
+  const tx = tp.x * M_PER_CELL, tz = tp.y * M_PER_CELL;
+  arrival = { t: 0, tx, tz, ty: journey.sea ? 0 : Math.max(1, baseH(tx, tz)), built: false, v0: state.speed };
   if (hud.goal) hud.goal.hidden = true;
   flash('Framme! Tornet byggs…', 2);
 }
@@ -1489,9 +1649,8 @@ function arrivalStep(dt) {
   state.speed = Math.max(0, a.v0 * (1 - a.t / 1.4));
   state.x += -Math.sin(state.heading) * state.speed * dt;
   state.z += -Math.cos(state.heading) * state.speed * dt;
-  world.update(state.x, state.z, state.heading, dt);
-  world.roadHere(RS);
-  state.y = RS.y + 0.02;
+  if (state.free) state.y = veh.id === 'boat' ? Math.max(0.05, world.terrainH(state.x, state.z)) : world.terrainH(state.x, state.z) + 0.02;
+  else { world.update(state.x, state.z, state.heading, dt); world.roadHere(RS); state.y = RS.y + 0.02; }
   animateRider(dt, 0);
   // tornet växer upp ur byggställningen
   if (!a.built && a.t > 1.2) { a.built = true; buildTowers(journey.key, journey.key); }
@@ -1580,7 +1739,7 @@ for (let i = 0; i < 60 && updateProps(20) > 0; i++); // fyll världen direkt vid
 // ============================================================
 let mode = 'menu';
 const $ = (id) => document.getElementById(id);
-const screens = { menu: $('screenMenu'), pause: $('screenPause'), over: $('screenOver'), skills: $('screenSkills'), map: $('screenMap') };
+const screens = { menu: $('screenMenu'), pause: $('screenPause'), over: $('screenOver'), skills: $('screenSkills'), map: $('screenMap'), garage: $('screenGarage') };
 let skillsReturn = 'menu';
 
 let current = 'menu';
@@ -1592,11 +1751,13 @@ function show(name) {
   if (name === 'menu') { $('menuPoints').textContent = progress.points; $('menuBest').textContent = `${progress.best} m`; }
   if (name === 'skills') { $('skillPoints').textContent = progress.points; skillTree.render(); }
   if (name === 'map') { $('mapPoints').textContent = progress.points; worldMap.show(); }
+  if (name === 'garage') { const upd = () => { $('garagePoints').textContent = progress.points; applyVehicle(); $('menuVehicle').textContent = veh.icon; }; renderGarage($('garageBody'), progress, upd); upd(); }
+  if (name === 'menu') $('menuVehicle').textContent = selectedVehicle(progress).icon;
 }
 
 function updateKickButton() {
   if (!btnKick) return;
-  btnKick.hidden = perks.kicks === 0;
+  btnKick.hidden = perks.kicks === 0 || veh.id !== 'skate';
   kickCount.textContent = state.kicksLeft;
   btnKick.disabled = state.kicksLeft === 0;
 }
@@ -1623,6 +1784,13 @@ function resetRun(start, heading, target) {
 
 let journey = null; // { key, name, x, z } när man åker mot en byggplats på kartan
 function startRun(opts = {}) {
+  applyVehicle();
+  if (!canStart(progress)) {
+    // tom tank: till garaget
+    show('garage');
+    $('garageBody').insertAdjacentHTML('afterbegin', `<p class="g-warn">Tanken är tom! Köp bensin eller välj skateboarden.</p>`);
+    return;
+  }
   journey = opts.journey || null;
   const start = startPos();
   // mot tornet om man ska dit, annars mot öns mitt
@@ -1632,9 +1800,16 @@ function startRun(opts = {}) {
   buildTowers(journey && journey.key);
   perks = effects(progress);
   Object.assign(state, {
-    vy: 0, speed: CFG.startSpeed + perks.startBoost, grounded: true, distance: 0, crouch: 0, air: 0,
-    kicksLeft: perks.kicks, kickT: 0, lowTime: 0, kickHinted: false,
+    vy: 0, speed: veh.fuel ? 6 : CFG.startSpeed + perks.startBoost, grounded: true, distance: 0, crouch: 0, air: 0,
+    kicksLeft: veh.id === 'skate' ? perks.kicks : 0, kickT: 0, lowTime: 0, kickHinted: false, fuelHinted: false, edgeHinted: false, free: false,
   });
+  // motorcykeln kör fritt; båten börjar i vattnet om man står där
+  if (veh.id === 'moto') state.free = true;
+  if (veh.id === 'boat' && inWaterAt(start.x, start.z)) {
+    Object.assign(state, { free: true, x: start.x, z: start.z, y: 0.05 });
+    camHeading = state.heading; updateCamera(0, true); updateWorld(0, true);
+  }
+  $('hudFuel').hidden = !veh.fuel;
   updateKickButton();
   if (hud.goal) hud.goal.hidden = !journey;
   if (hud.hint) { hud.hint.classList.remove('fade'); setTimeout(() => hud.hint.classList.add('fade'), 5000); }
@@ -1651,7 +1826,8 @@ function endRun(quit, arrived = false, fightInfo = null) {
   if (fight) { endFight('quit'); return; }
   arrival = null;
   const meters = Math.floor(state.distance);
-  const gain = Math.floor(meters * POINTS_PER_METER * perks.pointsFactor);
+  // bara skateboarden ger poäng för sträckan
+  const gain = veh.id === 'skate' ? Math.floor(meters * POINTS_PER_METER * perks.pointsFactor) : 0;
   progress.points += gain;
   progress.runs++;
   if (meters > progress.best) progress.best = meters;
@@ -1705,6 +1881,7 @@ const worldMap = createWorldMap({
   onChange: () => { $('mapPoints').textContent = progress.points; },
   onSkate: () => startRun(),
   onJourney: (j) => startRun({ journey: j }),
+  isDev: () => devMode,
 });
 
 $('btnStart').addEventListener('click', () => startRun());
@@ -1714,6 +1891,8 @@ $('btnOverSkills').addEventListener('click', () => { skillsReturn = 'over'; show
 $('btnSkillsBack').addEventListener('click', () => show(skillsReturn));
 $('btnMap').addEventListener('click', () => show('map'));
 $('btnMapBack').addEventListener('click', () => show('menu'));
+$('btnGarage').addEventListener('click', () => show('garage'));
+$('btnGarageBack').addEventListener('click', () => show('menu'));
 $('btnOverMap').addEventListener('click', () => show('map'));
 $('btnToMenu').addEventListener('click', () => { mode = 'menu'; show('menu'); });
 $('btnResume').addEventListener('click', resumeGame);
@@ -1726,7 +1905,7 @@ window.addEventListener('app-back', () => {
   if (current === 'play') pauseGame();
   else if (current === 'pause') resumeGame();
   else if (current === 'skills') show(skillsReturn);
-  else if (current === 'map') show('menu');
+  else if (current === 'map' || current === 'garage') show('menu');
   else if (current === 'over') { mode = 'menu'; show('menu'); }
   else if (window.appExit) window.appExit();
 });
@@ -1763,7 +1942,7 @@ function frame(now) {
   } else {
     if (fight) { fightStep(dt); if (fight) updateFightCamera(dt); }
     else if (arrival) arrivalStep(dt);
-    else { step(dt); updateCamera(dt); }
+    else { if (state.free) stepFree(dt); else step(dt); updateCamera(dt); }
     updateWorld(dt);
     seaMat.uniforms.time.value += dt;
     adaptQuality(dt);
@@ -1774,8 +1953,16 @@ function frame(now) {
       const m = Math.floor(state.distance);
       if (hud.dist) hud.dist.textContent = `${m} m`;
       if (hud.speed) hud.speed.textContent = `${Math.round(state.speed * 3.6)} km/h`;
-      if (hud.road) hud.road.textContent = world.net.cur.big ? REGION_LABEL.big : REGION_LABEL[regionAt(state.x, state.z)];
-      fightUI.btn.hidden = !!(fight || arrival || mode !== 'play' || world.bigIndexNear(state.x, state.z, FIGHT_RANGE) === null);
+      if (hud.road) {
+        const reg = regionAt(state.x, state.z), town = reg === 'village' ? townAt(state.x, state.z) : null;
+        hud.road.textContent = state.free && inWaterAt(state.x, state.z) ? 'Havet' : !state.free && world.net.cur.big ? REGION_LABEL.big : town ? town.name : REGION_LABEL[reg];
+      }
+      if (veh.fuel) {
+        const cap = tankSize(garage);
+        $('hudFuelFill').style.width = `${(garage.fuel / cap) * 100}%`;
+        $('hudFuelText').textContent = `${garage.fuel.toFixed(1).replace('.', ',')} l`;
+      }
+      fightUI.btn.hidden = !!(fight || arrival || mode !== 'play' || !fightSpot());
       if (fight) {
         fightUI.hp.style.width = `${Math.max(0, fight.hp)}%`;
         fightUI.hpText.textContent = `${Math.ceil(Math.max(0, fight.hp))} hp`;
@@ -1804,7 +1991,7 @@ window.__game = {
   sim(seconds) {
     for (let t = 0; t < seconds && mode === 'play'; t += 1 / 30) {
       const dt = 1 / 30;
-      if (fight) { fightStep(dt); if (fight) updateFightCamera(dt); } else if (arrival) arrivalStep(dt); else { step(dt); updateCamera(dt); }
+      if (fight) { fightStep(dt); if (fight) updateFightCamera(dt); } else if (arrival) arrivalStep(dt); else { if (state.free) stepFree(dt); else step(dt); updateCamera(dt); }
       if (mode === 'play') updateWorld(dt);
     }
   },

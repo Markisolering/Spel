@@ -22,6 +22,7 @@
       <span id="hudSpeed" class="hud-speed">0 km/h</span>
       <span id="hudRoad" class="hud-road"></span>
       <span id="hudGoal" class="hud-goal" hidden></span>
+      <span id="hudFuel" class="hud-fuel" hidden><span>⛽</span><span class="hud-fuelbar"><span id="hudFuelFill"></span></span><span id="hudFuelText"></span></span>
     </div>
     <button id="menuBtn" class="icon-btn" aria-label="Paus">
       <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/></svg>
@@ -67,6 +68,7 @@
       <button id="btnStart" class="btn">Starta</button>
       <button id="btnSkills" class="btn btn-ghost">Färdigheter</button>
       <button id="btnMap" class="btn btn-ghost">Världskarta</button>
+      <button id="btnGarage" class="btn btn-ghost">Garage <span id="menuVehicle"></span></button>
       <button class="btn btn-ghost js-settings">Inställningar</button>
     </div>
   </div>
@@ -107,6 +109,18 @@
     </div>
     <div class="skills-body"><div id="skillTree" class="tree"></div></div>
     <div id="skillPanel" class="spanel"></div>
+  </div>
+
+  <!-- Garage -->
+  <div id="screenGarage" class="screen screen-skills" hidden>
+    <div class="skills-head">
+      <button id="btnGarageBack" class="icon-btn" aria-label="Tillbaka">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg>
+      </button>
+      <h2>Garage</h2>
+      <span class="points-pill"><strong id="garagePoints">0</strong> p</span>
+    </div>
+    <div class="skills-body"><div id="garageBody" class="garage"></div></div>
   </div>
 
   <!-- Världskarta -->

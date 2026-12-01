@@ -6,6 +6,7 @@ import { rng } from './textures.js';
 import { saveProgress } from './skills.js';
 import { loadRoadStore, roadPolylines } from './roads.js';
 
+import { QOFF, QNAME, towerXY, TOWNS } from './mapdata.js';
 import { COLS, ROWS, CELL, MARGIN, M_PER_CELL, LETTERS, cellName, parseCell, TERRAIN, noise, noise2, W, H, height, terrainAt, terrainOf, isWater, inside, PATH, pathPos, homeKey, buildable } from './mapdata.js';
 export { COLS, ROWS, CELL, MARGIN, cellName, terrainOf };
 
@@ -20,7 +21,13 @@ export const TOWERS = {
     cost: [160, 150, 260], range: [4.5, 5.0, 5.6], dmg: [18, 30, 48], rate: [0.4, 0.45, 0.5] },
   fire: { name: 'Fyrverkeri', icon: '🎆', color: '#d9533a', desc: 'Raketer som exploderar och träffar flera fiender.',
     cost: [200, 180, 300], range: [2.6, 2.8, 3.1], dmg: [7, 11, 17], rate: [0.6, 0.65, 0.75], splash: [0.9, 1.0, 1.2] },
+  // --- i vatten ---
+  mine: { name: 'Sjömina', icon: '💣', color: '#55606e', sea: true, desc: 'Flytande mina som exploderar och träffar flera vättar i vattnet.',
+    cost: [80, 80, 150], range: [1.3, 1.5, 1.7], dmg: [9, 14, 22], rate: [0.5, 0.55, 0.6], splash: [0.8, 0.9, 1.0] },
+  buoy: { name: 'Bojkanon', icon: '⚓', color: '#d64545', sea: true, desc: 'Kanon på en boj. Skjuter långt ut över vattnet.',
+    cost: [140, 130, 240], range: [3.6, 4.0, 4.5], dmg: [8, 13, 20], rate: [0.8, 0.9, 1.0] },
 };
+export const isSeaTower = (type) => !!(TOWERS[type] && TOWERS[type].sea);
 const ENEMIES = {
   fog: { name: 'Dimvätte', hp: 12, speed: 1.1, lives: 1, r: 0.22, color: '#dfe6f0' },
   fast: { name: 'Vindvätte', hp: 7, speed: 1.9, lives: 1, r: 0.17, color: '#f4f8ff' },
@@ -73,9 +80,15 @@ function paintBase() {
   for (let i = 0; i < 2600; i++) {
     const x = r() * W, y = r() * H, t = terrainAt(height(x, y), x, y);
     if (PATH.set.has(cellName(Math.floor(x / CELL), Math.floor(y / CELL)))) continue;
-    if (t === 'forest') {
-      g.fillStyle = '#4c7f33'; g.strokeStyle = '#2f4a22'; g.lineWidth = 1;
+    if (t === 'forest' || t === 'birch') {
+      g.fillStyle = t === 'birch' ? '#b5d77a' : '#4c7f33'; g.strokeStyle = t === 'birch' ? '#6f8a4a' : '#2f4a22'; g.lineWidth = 1;
       g.beginPath(); g.arc(x, y, 3.2, 0, Math.PI * 2); g.fill(); g.stroke();
+    } else if (t === 'flowers' && r() < 0.6) {
+      g.fillStyle = ['#e5533d', '#f2d43a', '#ffffff', '#9a5fd0'][Math.floor(r() * 4)];
+      g.beginPath(); g.arc(x, y, 1.6, 0, Math.PI * 2); g.fill();
+    } else if (t === 'swamp' && r() < 0.5) {
+      g.strokeStyle = '#4f6a3f'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x, y + 3); g.lineTo(x - 1, y - 3); g.moveTo(x + 2, y + 3); g.lineTo(x + 3, y - 2); g.stroke();
     } else if ((t === 'mountain' || t === 'peak') && r() < 0.5) {
       g.strokeStyle = '#5a4c3a'; g.lineWidth = 1.4; g.fillStyle = t === 'peak' ? '#ffffff' : '#cbbd9f';
       g.beginPath(); g.moveTo(x - 7, y + 5); g.lineTo(x, y - 7); g.lineTo(x + 7, y + 5); g.closePath(); g.fill(); g.stroke();
@@ -83,10 +96,24 @@ function paintBase() {
   }
   // stigen
   g.lineJoin = g.lineCap = 'round';
-  const trace = () => { g.beginPath(); PATH.pts.forEach((p, i) => (i ? g.lineTo(p.x * CELL, p.y * CELL) : g.moveTo(p.x * CELL, p.y * CELL))); };
-  trace(); g.strokeStyle = '#6b4f2e'; g.lineWidth = 24; g.stroke();
-  trace(); g.strokeStyle = '#d8b67e'; g.lineWidth = 19; g.stroke();
-  trace(); g.setLineDash([3, 9]); g.strokeStyle = 'rgba(120,90,50,.5)'; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
+  const land = PATH.pts.slice(PATH.landIdx - 1), seaPts = PATH.pts.slice(0, PATH.landIdx);
+  const trace = (pts) => { g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p.x * CELL, p.y * CELL) : g.moveTo(p.x * CELL, p.y * CELL))); };
+  // sjövägen: streckad linje på vattnet
+  trace(seaPts); g.setLineDash([10, 8]); g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 5; g.stroke(); g.setLineDash([]);
+  trace(land); g.strokeStyle = '#6b4f2e'; g.lineWidth = 24; g.stroke();
+  trace(land); g.strokeStyle = '#d8b67e'; g.lineWidth = 19; g.stroke();
+  trace(land); g.setLineDash([3, 9]); g.strokeStyle = 'rgba(120,90,50,.5)'; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
+  // städer: små hus
+  const tr = rng(808);
+  for (const t of TOWNS) {
+    for (let k = 0; k < 14; k++) {
+      const x = (t.c + 0.5 + (tr() - 0.5) * 0.75) * CELL, y = (t.r + 0.5 + (tr() - 0.5) * 0.75) * CELL;
+      g.fillStyle = '#f3ece0'; g.strokeStyle = '#5a4630'; g.lineWidth = 1;
+      g.fillRect(x - 3, y - 2, 6, 5); g.strokeRect(x - 3, y - 2, 6, 5);
+      g.fillStyle = ['#c4532f', '#2b8f8c', '#d96a2b'][k % 3];
+      g.beginPath(); g.moveTo(x - 4, y - 2); g.lineTo(x, y - 6); g.lineTo(x + 4, y - 2); g.closePath(); g.fill(); g.stroke();
+    }
+  }
   baseCanvas = c;
 }
 
@@ -94,7 +121,7 @@ function paintBase() {
 export const METERS_PER_CELL = M_PER_CELL; // en ruta = 1000 m i skejtvärlden
 export const fmtDist = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
 
-export function createWorldMap({ scroller, panel, bar, progress, onChange, onSkate, onJourney }) {
+export function createWorldMap({ scroller, panel, bar, progress, onChange, onSkate, onJourney, isDev = () => false }) {
   // sparat läge
   if (!progress.td) {
     // byt ut gamla exempelsaker mot poäng
@@ -108,6 +135,9 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
   if (td.posV !== 2) { td.px = COLS / 2; td.py = ROWS / 2; td.posV = 2; td.journey = null; }
   // gamla torn räknas som byggda
   for (const t of Object.values(td.towers)) if (t.built === undefined) t.built = true;
+  // gamla torn (en hel ruta) flyttas till plats 0 i sin ruta
+  for (const k of Object.keys(td.towers)) if (!k.includes(':')) { td.towers[`${k}:0`] = td.towers[k]; delete td.towers[k]; }
+  if (td.journey && !td.journey.includes(':')) td.journey = `${td.journey}:0`;
   saveProgress(progress);
 
   const canvas = document.createElement('canvas');
@@ -123,7 +153,8 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
 
   const towerAt = (key) => td.towers[key];
   const towerStat = (t, k) => TOWERS[t.type][k][t.lvl - 1];
-  const distTo = (key) => { const { c, r } = parseCell(key); return Math.hypot(c + 0.5 - td.px, r + 0.5 - td.py); };
+  for (const k of Object.keys(td.towers)) if (!TOWERS[td.towers[k].type]) delete td.towers[k];
+  const distTo = (key) => { const p = key.includes(':') ? towerXY(key) : { ...parseCell(key), x: parseCell(key).c + 0.5, y: parseCell(key).r + 0.5 }; return Math.hypot(p.x - td.px, p.y - td.py); };
   const metersTo = (key) => Math.max(0, Math.round(distTo(key) * METERS_PER_CELL));
 
   function startWave(auto) {
@@ -174,7 +205,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       if (!t.built) continue;
       t.cd = (t.cd || 0) - dt;
       if (t.cd > 0) continue;
-      const { c, r } = parseCell(key), tx = c + 0.5, ty = r + 0.5;
+      const { x: tx, y: ty } = towerXY(key);
       const range = towerStat(t, 'range');
       let target = null;
       for (const e of run.enemies) {
@@ -189,7 +220,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
         run.fx.push({ kind: 'beam', x1: tx, y1: ty, x2: target.x, y2: target.y, t: 0.18 });
       } else {
         run.shots.push({ type: t.type, x: tx, y: ty, target, dmg, speed: t.type === 'fire' ? 5 : 8,
-          slow: t.type === 'water' ? towerStat(t, 'slow') : 0, splash: t.type === 'fire' ? towerStat(t, 'splash') : 0 });
+          slow: t.type === 'water' ? towerStat(t, 'slow') : 0, splash: TOWERS[t.type].splash ? towerStat(t, 'splash') : 0 });
       }
     }
     for (const s of run.shots) {
@@ -266,23 +297,26 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     if (sel && towerAt(sel.key) && towerAt(sel.key).built) {
       const t = towerAt(sel.key);
       g.fillStyle = 'rgba(255,255,255,.18)'; g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 2;
-      g.beginPath(); g.arc(X(sel.c + 0.5), X(sel.r + 0.5), X(towerStat(t, 'range')), 0, Math.PI * 2); g.fill(); g.stroke();
+      const tp = towerXY(sel.key);
+      g.beginPath(); g.arc(X(tp.x), X(tp.y), X(towerStat(t, 'range')), 0, Math.PI * 2); g.fill(); g.stroke();
     }
     // streckad linje från mig till vald byggplats
     if (sel && towerAt(sel.key) && !towerAt(sel.key).built) {
       g.setLineDash([6, 6]); g.strokeStyle = '#ff8a1f'; g.lineWidth = 3;
-      g.beginPath(); g.moveTo(X(td.px), X(td.py)); g.lineTo(X(sel.c + 0.5), X(sel.r + 0.5)); g.stroke(); g.setLineDash([]);
+      const tp = towerXY(sel.key);
+      g.beginPath(); g.moveTo(X(td.px), X(td.py)); g.lineTo(X(tp.x), X(tp.y)); g.stroke(); g.setLineDash([]);
     }
     for (const [key, t] of Object.entries(td.towers)) {
-      const { c, r } = parseCell(key), x = X(c + 0.5), y = X(r + 0.5), T = TOWERS[t.type];
+      const tp = towerXY(key), x = X(tp.x), y = X(tp.y), T = TOWERS[t.type];
+      if (!T) continue;
       g.globalAlpha = t.built ? 1 : 0.55;
-      g.fillStyle = T.color; g.strokeStyle = '#2a2018'; g.lineWidth = 2.5;
-      g.beginPath(); g.arc(x, y, 20, 0, Math.PI * 2); g.fill(); g.stroke();
-      g.fillStyle = '#fff8e8'; g.beginPath(); g.arc(x, y, 15, 0, Math.PI * 2); g.fill();
-      g.font = '19px system-ui, sans-serif'; g.fillText(T.icon, x, y + 1);
+      g.fillStyle = T.color; g.strokeStyle = '#2a2018'; g.lineWidth = 2;
+      g.beginPath(); g.arc(x, y, 11, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = '#fff8e8'; g.beginPath(); g.arc(x, y, 8, 0, Math.PI * 2); g.fill();
+      g.font = '11px system-ui, sans-serif'; g.fillText(T.icon, x, y + 1);
       g.globalAlpha = 1;
-      if (!t.built) { g.font = '16px system-ui, sans-serif'; g.fillText('🚧', x + 15, y - 15); continue; }
-      for (let i = 0; i < t.lvl; i++) { g.fillStyle = '#ffd23f'; g.strokeStyle = '#2a2018'; g.lineWidth = 1; g.beginPath(); g.arc(x - 8 + i * 8, y + 22, 3.5, 0, Math.PI * 2); g.fill(); g.stroke(); }
+      if (!t.built) { g.font = '10px system-ui, sans-serif'; g.fillText('🚧', x + 8, y - 8); continue; }
+      for (let i = 0; i < t.lvl; i++) { g.fillStyle = '#ffd23f'; g.strokeStyle = '#2a2018'; g.lineWidth = 1; g.beginPath(); g.arc(x - 5 + i * 5, y + 12, 2.2, 0, Math.PI * 2); g.fill(); g.stroke(); }
     }
     if (run) {
       for (const e of run.enemies) {
@@ -324,9 +358,15 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       g.font = '15px system-ui, sans-serif'; g.fillText('🛹', x, y + 1);
     }
     if (sel) {
-      g.strokeStyle = '#ff8a1f'; g.lineWidth = 3;
-      g.strokeRect(sel.c * CELL + 1.5, sel.r * CELL + 1.5, CELL - 3, CELL - 3);
+      g.strokeStyle = 'rgba(255,138,31,.55)'; g.lineWidth = 2;
+      g.strokeRect(sel.c * CELL + 1, sel.r * CELL + 1, CELL - 2, CELL - 2);
+      g.strokeStyle = '#ff8a1f'; g.lineWidth = 2.5;
+      const o = QOFF[sel.q];
+      g.strokeRect((sel.c + o[0] - 0.25) * CELL + 1.5, (sel.r + o[1] - 0.25) * CELL + 1.5, CELL / 2 - 3, CELL / 2 - 3);
     }
+    // städernas namn
+    g.font = '600 10px system-ui, sans-serif'; g.fillStyle = '#3b2a18';
+    for (const t of TOWNS) g.fillText(t.name, X(t.c + 0.5), X(t.r + 0.95));
     g.restore();
     g.fillStyle = '#5a4630'; g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     for (let c = 0; c < COLS; c++) g.fillText(LETTERS[c], MARGIN + (c + 0.5) * CELL, MARGIN / 2);
@@ -350,6 +390,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       <span class="td-chip">Våg <strong>${td.wave}</strong></span>
       <span class="td-chip">❤️ <strong>${td.lives}</strong></span>
       ${run ? `<span class="td-chip">🌫️ ${left} kvar</span>` : ''}
+      ${isDev() && !run ? '<button class="btn btn-small btn-ghost td-zoom" data-wave="-1" aria-label="Föregående våg">⏮</button><button class="btn btn-small btn-ghost td-zoom" data-wave="1" aria-label="Nästa våg">⏭</button>' : ''}
       <span class="td-spacer"></span>
       <button class="btn btn-small btn-ghost td-zoom" data-zoom="-1" aria-label="Zooma ut">−</button>
       <button class="btn btn-small btn-ghost td-zoom" data-zoom="1" aria-label="Zooma in">+</button>
@@ -360,6 +401,9 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     bar.innerHTML = html;
     bar.querySelector('[data-start]')?.addEventListener('click', () => startWave(false));
     bar.querySelector('[data-speed]')?.addEventListener('click', () => { speed = speed === 1 ? 2 : speed === 2 ? 3 : 1; renderBar(); });
+    bar.querySelectorAll('[data-wave]').forEach((b) => b.addEventListener('click', () => {
+      td.wave = Math.max(1, td.wave + Number(b.dataset.wave)); td.lives = LIVES; saveProgress(progress); renderBar();
+    }));
     bar.querySelectorAll('[data-zoom]').forEach((b) => b.addEventListener('click', () => setZoom(zoom * (b.dataset.zoom > 0 ? 1.35 : 1 / 1.35))));
     onChange && onChange();
   }
@@ -373,31 +417,36 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     if (!sel) {
       // inget valt: ingen ruta nederst, så att kartan får hela skärmen
     } else {
-      const key = sel.key, t = terrainOf(sel.c, sel.r), tw = towerAt(key);
+      const key = sel.key, cell = cellName(sel.c, sel.r), t = terrainOf(sel.c, sel.r), tw = towerAt(key);
+      const where = `Ruta ${cell}, ${QNAME[sel.q]}`;
       const head = (icon, title, sub) => `<div class="spanel-head"><span class="spanel-icon">${icon}</span><div><strong>${title}</strong><div class="spanel-lvl">${sub}</div></div></div>`;
       if (tw && !tw.built) {
         const T = TOWERS[tw.type], m = metersTo(key);
-        html += head('🚧', `${T.name} · byggplats`, `Ruta ${key}`);
-        html += `<p>Åk dit med skateboarden för att bygga tornet – det är <strong>${fmtDist(m)}</strong> fågelvägen. Följ kompassen och välj rätt vägar. Hinner du inte fram kommer en våg medan du är på väg, men nästa gång fortsätter du från där du kom.</p>`;
-        html += `<div class="td-actions"><button class="btn" data-go ${run ? 'disabled' : ''}>🛹 Åk till tornet · ${fmtDist(m)}</button>
+        html += head('🚧', `${T.name} · byggplats`, where);
+        html += `<p>Åk dit för att bygga tornet – det är <strong>${fmtDist(m)}</strong> fågelvägen. Följ kompassen och välj rätt vägar${T.sea ? ' (i vattnet behövs amfibiebåten)' : ''}. Hinner du inte fram kommer en våg medan du är på väg, men nästa gång fortsätter du från där du kom.</p>`;
+        html += `<div class="td-actions"><button class="btn" data-go ${run ? 'disabled' : ''}>🛹 Åk dit · ${fmtDist(m)}</button>
           <button class="btn btn-ghost" data-cancel>Ångra · +${T.cost[0]} p</button></div>`;
       } else if (tw) {
         const T = TOWERS[tw.type];
-        html += head(T.icon, `${T.name} · nivå ${tw.lvl}`, `Ruta ${key}`);
+        html += head(T.icon, `${T.name} · nivå ${tw.lvl}`, where);
         html += `<p>${T.desc}</p><p>Skada ${towerStat(tw, 'dmg')} · räckvidd ${towerStat(tw, 'range')} · ${towerStat(tw, 'rate')} skott/s</p>`;
         const spent = T.cost.slice(0, tw.lvl).reduce((a, b) => a + b, 0);
         html += '<div class="td-actions">';
         if (tw.lvl < 3) html += `<button class="btn" data-up ${progress.points >= T.cost[tw.lvl] ? '' : 'disabled'}>Uppgradera · ${T.cost[tw.lvl]} p</button>`;
         else html += '<p class="spanel-note">Max nivå ✓</p>';
         html += `<button class="btn btn-ghost" data-sell>Sälj · +${Math.floor(spent / 2)} p</button></div>`;
-      } else if (key === homeKey()) {
-        html += head('🏰', 'Hemmet', `Ruta ${key}`) + `<p>Hit vill dimvättarna. Hemmet har ${td.lives} av ${LIVES} hjärtan.</p>`;
-      } else if (PATH.set.has(key)) {
-        html += head('🥾', 'Stigen', `Ruta ${key}`) + '<p>Här går dimvättarna. Bygg tornen bredvid stigen.</p>';
+      } else if (cell === homeKey()) {
+        html += head('🏰', 'Hemmet', `Ruta ${cell}`) + `<p>Hit vill dimvättarna. Hemmet har ${td.lives} av ${LIVES} hjärtan.</p>`;
+      } else if (PATH.set.has(cell)) {
+        const wet = isWater(sel.c, sel.r);
+        html += head(wet ? '🌊' : '🥾', wet ? 'Sjövägen' : 'Stigen', `Ruta ${cell}`) + `<p>Här ${wet ? 'simmar' : 'går'} dimvättarna. Bygg tornen bredvid.</p>`;
       } else if (!buildable(sel.c, sel.r)) {
-        html += head(isWater(sel.c, sel.r) ? '🌊' : '🏔️', TERRAIN[t].name, `Ruta ${key}`) + '<p>Här går det inte att bygga.</p>';
+        html += head('🏔️', TERRAIN[t].name, `Ruta ${cell}`) + '<p>Här går det inte att bygga.</p>';
       } else {
-        html += head('🗺️', `Ruta ${key}`, `${TERRAIN[t].name} · ${fmtDist(metersTo(key))} härifrån`) + '<div class="shop">' + Object.entries(TOWERS).map(([id, T]) =>
+        const wet = isWater(sel.c, sel.r), town = TOWNS.find((tt) => tt.c === sel.c && tt.r === sel.r);
+        html += head(wet ? '🌊' : '🗺️', where, `${town ? `${town.name} · ` : ''}${TERRAIN[t].name} · ${fmtDist(metersTo(key))} härifrån`)
+          + `<p>${wet ? 'I vattnet kan du bygga sjötorn.' : 'Fyra torn får plats i varje ruta – tryck på en annan del av rutan för en annan plats.'}</p>`
+          + '<div class="shop">' + Object.entries(TOWERS).filter(([, T]) => !!T.sea === wet).map(([id, T]) =>
           `<button class="shop-item" data-buy="${id}" ${progress.points >= T.cost[0] ? '' : 'disabled'}>
             <span>${T.icon}</span><strong>${T.name}</strong><small>${T.cost[0]} p</small></button>`).join('') + '</div>';
       }
@@ -411,14 +460,14 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       if (progress.points < T.cost[0]) return;
       progress.points -= T.cost[0];
       // står man redan där byggs det direkt, annars blir det en byggplats
-      td.towers[sel.key] = { type: b.dataset.buy, lvl: 1, built: distTo(sel.key) < 0.6 };
+      td.towers[sel.key] = { type: b.dataset.buy, lvl: 1, built: distTo(sel.key) < 0.2 };
       commit();
     }));
     panel.querySelector('[data-go]')?.addEventListener('click', () => {
       td.journey = sel.key;
       saveProgress(progress);
-      const { c, r } = parseCell(sel.key);
-      onJourney && onJourney({ key: sel.key, name: TOWERS[towerAt(sel.key).type].name, x: (c + 0.5) * M_PER_CELL, z: (r + 0.5) * M_PER_CELL });
+      const tp = towerXY(sel.key);
+      onJourney && onJourney({ key: sel.key, name: TOWERS[towerAt(sel.key).type].name, sea: !!TOWERS[towerAt(sel.key).type].sea, x: tp.x * M_PER_CELL, z: tp.y * M_PER_CELL });
     });
     panel.querySelector('[data-cancel]')?.addEventListener('click', () => {
       progress.points += TOWERS[towerAt(sel.key).type].cost[0];
@@ -474,8 +523,12 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     if (pinch && pointers.size < 2) { pinch = null; return; }
     if (tap && !tap.moved && pointers.size === 0) {
       const rect = canvas.getBoundingClientRect();
-      const c = Math.floor(((ev.clientX - rect.left) / zoom - MARGIN) / CELL), r = Math.floor(((ev.clientY - rect.top) / zoom - MARGIN) / CELL);
-      if (inside(c, r)) { sel = { c, r, key: cellName(c, r) }; message = null; renderPanel(); }
+      const fx = ((ev.clientX - rect.left) / zoom - MARGIN) / CELL, fy = ((ev.clientY - rect.top) / zoom - MARGIN) / CELL;
+      const c = Math.floor(fx), r = Math.floor(fy);
+      if (inside(c, r)) {
+        const q = (fx - c < 0.5 ? 0 : 1) + (fy - r < 0.5 ? 0 : 2);
+        sel = { c, r, q, key: `${cellName(c, r)}:${q}` }; message = null; renderPanel();
+      }
     }
     tap = null;
   };
@@ -516,12 +569,12 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       const tw = key && towerAt(key);
       let res = null;
       if (tw) {
-        const { c, r } = parseCell(key);
-        sel = { c, r, key };
+        const tp = towerXY(key);
+        sel = { c: tp.c, r: tp.r, q: tp.q, key };
         if (arrived) {
           tw.built = true;
-          td.px = c + 0.5; td.py = r + 0.5;
-          message = { won: true, text: `Framme! ${TOWERS[tw.type].name} är byggt i ruta ${key}.`, noSkate: true };
+          td.px = tp.x; td.py = tp.y;
+          message = { won: true, text: `Framme! ${TOWERS[tw.type].name} är byggt i ruta ${tp.cell}.`, noSkate: true };
         } else td.pendingWave = true; // en våg kommer medan man är på väg
         res = { success: arrived, left: metersTo(key) };
       }

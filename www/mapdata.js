@@ -19,6 +19,9 @@ export const TERRAIN = {
   hills: { name: 'Kullar', color: '#9fae62' },
   mountain: { name: 'Berg', color: '#b5a68a' },
   peak: { name: 'Bergstopp', color: '#e9e4dc' },
+  birch: { name: 'Björkskog', color: '#93c45e' },
+  flowers: { name: 'Blomsteräng', color: '#c9aede' },
+  swamp: { name: 'Våtmark', color: '#7f9a6c' },
 };
 export function makeNoise(seed) {
   const r = rng(seed), N = 64, g = new Float32Array(N * N);
@@ -32,7 +35,7 @@ export function makeNoise(seed) {
     return a + (b - a) * sy;
   };
 }
-export const noise = makeNoise(7171), noise2 = makeNoise(9393);
+export const noise = makeNoise(7171), noise2 = makeNoise(9393), noise3 = makeNoise(5151);
 export const W = COLS * CELL, H = ROWS * CELL;
 export function height(px, py) {
   const x = px / W, y = py / H;
@@ -50,8 +53,31 @@ export function terrainAt(h, px, py) {
   if (h > 0.74) return 'peak';
   if (h > 0.62) return 'mountain';
   if (h > 0.52) return 'hills';
-  return noise2((px / W) * 9, (py / H) * 13) > 0.55 ? 'forest' : 'grass';
+  const n3 = noise3((px / W) * 11, (py / H) * 15);
+  if (noise2((px / W) * 9, (py / H) * 13) > 0.55) return n3 > 0.6 ? 'birch' : 'forest';
+  if (n3 > 0.68) return 'flowers';
+  if (h < 0.43 && n3 < 0.3) return 'swamp';
+  return 'grass';
 }
+
+// ---------------- Tornplatser: fyra per ruta ----------------
+// Tornets nyckel är "E9:2" = ruta E9, plats 2 (0 uppe till vänster, 1 uppe till höger, 2 nere till vänster, 3 nere till höger)
+export const QOFF = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+export const QNAME = ['uppe till vänster', 'uppe till höger', 'nere till vänster', 'nere till höger'];
+export function towerXY(key) {
+  const [cell, qs] = String(key).split(':');
+  const { c, r } = parseCell(cell);
+  const q = Number(qs) || 0;
+  return { c, r, q, cell, x: c + QOFF[q][0], y: r + QOFF[q][1] };
+}
+
+// ---------------- Städer ----------------
+export const TOWNS = [
+  { name: 'Hamnstad', c: 9, r: 11 },
+  { name: 'Ängby', c: 4, r: 15 },
+  { name: 'Skogsby', c: 3, r: 6 },
+  { name: 'Öby', c: 10, r: 3 },
+];
 const cellTerrain = [];
 for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
   const px = (c + 0.5) * CELL, py = (r + 0.5) * CELL;
@@ -105,11 +131,24 @@ export const PATH = (() => {
   }
   const start = cells[0], home = cells[cells.length - 1];
   // börja ute i vattnet
-  const sea = N4.map(([dc, dr]) => ({ c: start.c + dc, r: start.r + dr })).find((p) => inside(p.c, p.r) && isWater(p.c, p.r)) || start;
-  const pts = [{ x: sea.c + 0.5, y: sea.r + 0.5 }, ...cells.map((p) => ({ x: p.c + 0.5, y: p.r + 0.5 }))];
+  // sjövägen: vättarna kommer från öppet hav och simmar in till landstigningen
+  // (åt det håll där det finns mest öppet vatten)
+  let seaCells = [];
+  for (const [dc, dr] of N4) {
+    const run = [];
+    for (let k = 1, cc = start.c, rr = start.r; k <= 5; k++) {
+      cc += dc; rr += dr;
+      if (!inside(cc, rr) || !isWater(cc, rr)) break;
+      run.unshift({ c: cc, r: rr });
+    }
+    if (run.length > seaCells.length) seaCells = run;
+  }
+  if (!seaCells.length) seaCells = [start];
+  const pts = [...seaCells.map((p) => ({ x: p.c + 0.5, y: p.r + 0.5 })), ...cells.map((p) => ({ x: p.c + 0.5, y: p.r + 0.5 }))];
   const seg = [0];
   for (let i = 1; i < pts.length; i++) seg.push(seg[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
-  return { pts, seg, len: seg[seg.length - 1], cells, home, set: new Set(cells.map((p) => cellName(p.c, p.r))) };
+  const landIdx = seaCells.length;
+  return { pts, seg, len: seg[seg.length - 1], cells, seaCells, landIdx, home, set: new Set([...cells, ...seaCells].map((p) => cellName(p.c, p.r))) };
 })();
 export function pathPos(d, out) {
   let i = 1;
@@ -120,4 +159,5 @@ export function pathPos(d, out) {
   return out;
 }
 export const homeKey = () => cellName(PATH.home.c, PATH.home.r);
-export const buildable = (c, r) => !isWater(c, r) && !PATH.set.has(cellName(c, r)) && terrainOf(c, r) !== 'peak';
+export const buildable = (c, r) => !PATH.set.has(cellName(c, r)) && terrainOf(c, r) !== 'peak';
+export const townAt = (cx, cy, radius = 0.7) => TOWNS.find((t) => Math.hypot(t.c + 0.5 - cx, t.r + 0.5 - cy) < radius) || null;

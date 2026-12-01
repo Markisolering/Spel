@@ -329,3 +329,20 @@ body:not(.mode-play) .hud-msg { display: none; }
 }
 .crosshair::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: #fff; }
 body.fighting #btnJump, body.fighting #btnKick, body.fighting .hint { display: none !important; }
+
+/* ---------- Garage ---------- */
+.garage { max-width: 520px; margin: 0 auto; padding-bottom: 24px; }
+.garage h3 { margin: 18px 0 8px; font-size: 15px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+.g-card { display: flex; align-items: center; gap: 12px; padding: 12px; margin-bottom: 8px; border-radius: 16px; background: var(--surface); border: 2px solid var(--surface-2); }
+.g-card.sel { border-color: var(--ok); }
+.g-icon { font-size: 30px; }
+.g-text { flex: 1; min-width: 0; }
+.g-text small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.g-card .btn { width: auto; margin: 0; white-space: nowrap; }
+.g-tag { color: var(--ok); font-weight: 700; font-size: 14px; white-space: nowrap; }
+.g-fuelbar, .hud-fuelbar { position: relative; display: block; height: 22px; border-radius: 11px; background: var(--surface-2); overflow: hidden; }
+.g-fuelbar > div, .hud-fuelbar > span { display: block; height: 100%; background: linear-gradient(90deg, #e5533d, #f2b632); }
+.g-fuelbar span { position: absolute; inset: 0; text-align: center; font: 700 13px/22px system-ui, sans-serif; }
+.hud-fuel { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; font-weight: 700; }
+.hud-fuelbar { width: 90px; height: 10px; background: rgba(0,0,0,.35); }
+.g-warn { margin: 0 0 8px; padding: 10px 12px; border-radius: 12px; background: #3a2020; color: #ffd0c8; font-weight: 700; }

@@ -6,7 +6,7 @@
 // Koordinater: x = österut, z = söderut (meter). Riktning h: framåt = (-sin h, -cos h).
 import * as THREE from './vendor/three.min.js';
 import { rng } from './textures.js';
-import { CELL, M_PER_CELL, COLS, ROWS, height, terrainAt, PATH } from './mapdata.js';
+import { CELL, M_PER_CELL, COLS, ROWS, height, terrainAt, PATH, TOWNS } from './mapdata.js';
 import { saveRoadStore, encodePoints, decodePoints } from './roads.js';
 
 export const HW = 3.5;              // vanlig vägs halva bredd
@@ -24,11 +24,15 @@ export const HOME = { x: (PATH.home.c + 0.5) * M_PER_CELL, z: (PATH.home.r + 0.5
 export const REGION_LABEL = {
   deep: 'Havet', sea: 'Havet', beach: 'Stranden', grass: 'Ängarna', forest: 'Skogen',
   hills: 'Kullarna', mountain: 'Fjället', peak: 'Toppen', village: 'Hemmet', big: 'Stora vägen',
+  birch: 'Björkskogen', flowers: 'Blomsterängen', swamp: 'Våtmarken', town: 'Staden',
 };
+// städer: Hemmet och orterna på kartan
+const TOWN_PTS = [{ name: 'Hemmet', x: HOME.x, z: HOME.z, r: 900 }, ...TOWNS.map((t) => ({ name: t.name, x: (t.c + 0.5) * M_PER_CELL, z: (t.r + 0.5) * M_PER_CELL, r: 650 }))];
+export function townAt(x, z) { return TOWN_PTS.find((t) => Math.hypot(x - t.x, z - t.z) < t.r) || null; }
 
 // Vilken sorts mark (samma som på kartan)
 export function regionAt(x, z) {
-  if (Math.hypot(x - HOME.x, z - HOME.z) < 900) return 'village';
+  if (townAt(x, z)) return 'village';
   const px = x * PX, pz = z * PX;
   return terrainAt(height(px, pz), px, pz);
 }
@@ -307,7 +311,7 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
 
   // ---------- Stora vägen (vättarnas stig), med rundade hörn ----------
   const big = (() => {
-    let pts = PATH.pts.slice(1).map((p) => ({ x: p.x * M_PER_CELL, z: p.y * M_PER_CELL }));
+    let pts = PATH.pts.slice(PATH.landIdx).map((p) => ({ x: p.x * M_PER_CELL, z: p.y * M_PER_CELL }));
     for (let it = 0; it < 4; it++) {
       const out = [pts[0]];
       for (let i = 0; i < pts.length - 1; i++) {
@@ -333,6 +337,34 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
     const D = new Float32Array(big.N);
     for (let i = 1; i < big.N; i++) D[i] = D[i - 1] + STEP;
     big.meters = D;
+  }
+
+  // Sjövägen (vättarna simmar in från havet): en enkel linje på vattnet, ingen väg
+  const sea = (() => {
+    const src = PATH.pts.slice(0, PATH.landIdx + 1).map((p) => ({ x: p.x * M_PER_CELL, z: p.y * M_PER_CELL }));
+    const P = [src[0]];
+    for (let i = 1; i < src.length; i++) {
+      const a = src[i - 1], b = src[i], L = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.round(L / STEP));
+      for (let k = 1; k <= n; k++) P.push({ x: a.x + (b.x - a.x) * k / n, z: a.z + (b.z - a.z) * k / n });
+    }
+    const N = P.length, X = new Float32Array(N), Z = new Float32Array(N), Y = new Float32Array(N), HD = new Float32Array(N);
+    for (let i = 0; i < N; i++) { X[i] = P[i].x; Z[i] = P[i].z; }
+    for (let i = 0; i < N; i++) { const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1); HD[i] = bearing(X[a], Z[a], X[b], Z[b]); }
+    return {
+      sea: true, N, X, Z, Y, HD, hw: BIG_HW,
+      sample(f, out) {
+        f = Math.max(0, Math.min(N - 1.0001, f));
+        const i = Math.floor(f), t = f - i;
+        out.x = X[i] + (X[i + 1] - X[i]) * t; out.z = Z[i] + (Z[i + 1] - Z[i]) * t; out.y = 0;
+        out.heading = HD[i] + wrap(HD[i + 1] - HD[i]) * t;
+        return out;
+      },
+    };
+  })();
+  function seaIndexNear(x, z, maxD) {
+    let bd = maxD, bi = null;
+    for (let i = 0; i < sea.N; i += 2) { const d = Math.hypot(sea.X[i] - x, sea.Z[i] - z); if (d < bd) { bd = d; bi = i; } }
+    return bi;
   }
 
   const net = { cur: null, idx: 0, dir: 1, lat: 0, switchT: 0, forkNotified: new Set(), atEnd: false, onBig: false };
@@ -586,6 +618,18 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
 
   function disposeAll() { for (const p of [...pieces]) p.unload(); }
 
+  // fri körning (motorcykel, båt i vatten): ladda vägar runt omkring men följ ingen väg
+  function stream(px, pz) { streamRoads(px, pz); }
+  // hoppa upp på närmaste väg (t.ex. när båten kör upp på land vid en väg)
+  function attach(px, pz, heading, maxD = 10) {
+    const n = nearestRoad(px, pz, maxD);
+    if (!n.piece || n.d > maxD) return false;
+    const q = n.piece, pr = q.project(px, pz, n.i, 30);
+    const fwd = Math.abs(wrap(headingOf(q, pr.i, 1) - heading)), back = Math.abs(wrap(headingOf(q, pr.i, -1) - heading));
+    net.cur = q; net.idx = pr.i; net.dir = fwd <= back ? 1 : -1; net.lat = pr.lat * net.dir; net.switchT = 1; net.forkFrom = null;
+    return true;
+  }
+
   // ställ spelaren på Stora vägen (efter en strid)
   function placeOnBig(i, dir) { net.cur = big; net.idx = i; net.dir = dir; net.switchT = 1; net.forkFrom = null; }
 
@@ -594,6 +638,6 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
 
   return {
     seed, pieces, net, big, update, roadHere, roadAhead, nextFork, nearestRoad, terrainH, shapeH, disposeAll,
-    continuations, bigIndexNear, placeOnBig, flush: () => saveRoadStore(store, true),
+    continuations, bigIndexNear, placeOnBig, sea, seaIndexNear, stream, attach, flush: () => saveRoadStore(store, true),
   };
 }
