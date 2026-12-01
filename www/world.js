@@ -79,7 +79,7 @@ export function createWorld(seed) {
       // höjd: följ landskapet men med begränsad lutning, sedan utjämnad
       const Yr = new Float32Array(N);
       Yr[0] = y0;
-      const maxGrade = 0.12;
+      const maxGrade = 0.09;
       for (let i = 1; i < N; i++) {
         const ds = STEP * Math.hypot(1, this.SX[i]);
         const target = Math.max(1.4, baseH(this.X[i], z0 - i * STEP));
@@ -217,6 +217,36 @@ export function createWorld(seed) {
         if (Math.abs(dx) < HW * 2 + 1.6) { if (dx < 0) a.curbL[i] = 0; else a.curbR[i] = 0; }
       }
     }
+    // Höjder vid delningen: grenarna har samma höjd tills de glidit isär i sidled,
+    // sedan får höjdskillnaden bara växa i takt med avståndet (annars ser en
+    // uppförsgren ut som en ramp som reser sig ur den andra vägen).
+    if (kids.length > 1) {
+      const N = Math.min(...kids.map((k) => k.N));
+      const C = new Float32Array(N);
+      for (let i = 0; i < N; i++) { let sum = 0; for (const k of kids) sum += k.Y[i]; C[i] = sum / kids.length; }
+      const maxDiff = (k, i) => {
+        let sep = Infinity;
+        for (const o of kids) if (o !== k) sep = Math.min(sep, Math.abs(o.X[i] - k.X[i]));
+        return Math.max(0, (sep - (HW * 2 + 3)) * 0.4);
+      };
+      for (const k of kids) {
+        const T = new Float32Array(k.N);
+        for (let i = 0; i < k.N; i++) {
+          if (i >= N) { T[i] = k.Y[i]; continue; }
+          const m = maxDiff(k, i);
+          T[i] = C[i] + Math.max(-m, Math.min(m, k.Y[i] - C[i]));
+        }
+        const Y = new Float32Array(k.N);
+        Y[0] = T[0];
+        for (let i = 1; i < k.N; i++) {
+          const ds = STEP * Math.hypot(1, k.SX[i]) * 0.09;
+          Y[i] = Y[i - 1] + Math.max(-ds, Math.min(ds, T[i] - Y[i - 1]));
+          if (i < N) { const m = maxDiff(k, i); Y[i] = C[i] + Math.max(-m, Math.min(m, Y[i] - C[i])); }
+        }
+        for (let i = 1; i < k.N - 1; i++) k.Y[i] = (Y[i - 1] + Y[i] * 2 + Y[i + 1]) / 4;
+        k.Y[0] = Y[0]; k.Y[k.N - 1] = Y[k.N - 1];
+      }
+    }
     leaf.children = kids;
     if (net.onSpawn) net.onSpawn(leaf, kids);
   }
@@ -272,8 +302,10 @@ export function createWorld(seed) {
     return null;
   }
 
+  function disposeAll() { for (const p of [...pieces]) p.dispose(); }
+
   return {
-    seed, coastX, uAt, baseH, terrainH, shapeH, nearestRoad, update, nextFork,
+    disposeAll, seed, coastX, uAt, baseH, terrainH, shapeH, nearestRoad, update, nextFork,
     pieces, net, glsl, glslUniform, LANES,
   };
 }

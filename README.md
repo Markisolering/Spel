@@ -5,7 +5,11 @@ med backar, stor blå himmel, moln och havet nedanför. Vägen delar sig slumpm�
 **Staden**, **Krönet**, **Stranden** eller fortsätter på **Kustvägen** – styr för att välja.
 Landskapet och vägnätet slumpas om vid varje start.
 
-**Styrning:** ◀ ▶ eller svep åt sidan för att svänga, tryck på skärmen eller *Hoppa* för att hoppa.
+**Rundor och poäng:** rundan börjar med en knuff. Nedförsbackar ger fart, uppförsbackar och rullmotstånd bromsar.
+När farten tar slut är rundan över och sträckan blir poäng (1 poäng per 10 m), som används i
+**färdighetsträdet** (`www/skills.js`): Försiktiga skjut → Bättre hjul → fler grenar framöver.
+
+**Styrning:** ◀ ▶ eller svep åt sidan för att svänga, tryck på skärmen eller *Hoppa* för att hoppa, *Skjut* (eller ↓) för att sparka fart.
 På dator: piltangenter/A D och mellanslag.
 
 Spelet finns både som webbapp (som går att installera) och som Android-app (APK),

@@ -9,22 +9,26 @@ import { createSky } from './sky.js';
 import { createRider } from './rider.js';
 import { createPost } from './post.js';
 import { createWorld, HW, FLAT, STEP, LANES } from './world.js';
+import { SKILLS, POINTS_PER_METER, loadProgress, saveProgress, levelOf, canUnlock, unlock, effects } from './skills.js';
 
 // ============================================================
 //  Inställningar (lätta att skruva på)
 // ============================================================
 const CFG = {
-  cruiseSpeed: 14,         // farten skejtaren sparkar upp till själv
+  startSpeed: 18,          // knuffen man får när rundan börjar (m/s)
+  rollFriction: 0.25,      // rullmotstånd (m/s²) – minskas av färdigheten Bättre hjul
+  drag: 0.0012,            // luftmotstånd
+  maxKickSpeed: 24,        // skjut hjälper bara upp till den här farten
   maxSpeed: 40,
   gravity: 28,
   jumpSpeed: 10,
   maxTurn: 0.45,           // största vinkel (radianer) ut från vägens riktning
-  slopeEffect: 22,         // hur mycket backar påverkar farten
+  slopeEffect: 10,         // hur mycket backar påverkar farten (≈ tyngdkraften)
 };
 
 // Ny slumpad värld vid varje start
-const SEED = (Math.random() * 0xffffffff) >>> 0;
-const world = createWorld(SEED);
+let SEED = (Math.random() * 0xffffffff) >>> 0;
+let world = createWorld(SEED);
 
 // ============================================================
 //  Grundläggande three.js-uppsättning
@@ -621,12 +625,15 @@ function disposePiece(p) {
   if (p.sign) { scene.remove(p.sign); p.sign = null; }
   for (const k of [...chunks.keys()]) if (chunks.get(k).p === p) freeChunk(k);
 }
-world.net.onSpawn = (leaf, kids) => {
-  for (const k of kids) buildRoadMesh(k);
-  if (kids.length > 1) makeSign(leaf, kids);
-  farDirty = true;
-};
-for (const p of world.pieces) buildRoadMesh(p);
+function hookWorld() {
+  world.net.onSpawn = (leaf, kids) => {
+    for (const k of kids) buildRoadMesh(k);
+    if (kids.length > 1) makeSign(leaf, kids);
+    farDirty = true;
+  };
+  for (const p of world.pieces) buildRoadMesh(p);
+}
+hookWorld();
 
 // ============================================================
 //  Skejtaren
@@ -640,15 +647,17 @@ scene.add(rider.root);
 const S0 = world.net.current.sample(0, {});
 const state = {
   x: S0.x, z: 0, y: S0.y,
-  vy: 0, speed: CFG.cruiseSpeed, heading: S0.heading,
-  grounded: true, distance: 0, best: 0, crouch: 0, air: 0, time: 0,
+  vy: 0, speed: CFG.startSpeed, heading: S0.heading,
+  grounded: true, distance: 0, crouch: 0, air: 0, time: 0,
+  kicksLeft: 0, kickT: 0, lowTime: 0, kickHinted: false,
 };
-try { state.best = Number(localStorage.getItem('spel.best')) || 0; } catch { /* privat läge */ }
+const progress = loadProgress();
+let perks = effects(progress);
 
 // ============================================================
 //  Styrning: knappar, tangentbord och touch
 // ============================================================
-const input = { left: false, right: false, keyL: false, keyR: false, drag: 0, jumpQueued: false };
+const input = { left: false, right: false, keyL: false, keyR: false, drag: 0, jumpQueued: false, kickQueued: false };
 
 function bindHold(el, key) {
   if (!el) return;
@@ -661,11 +670,15 @@ bindHold(document.getElementById('btnLeft'), 'left');
 bindHold(document.getElementById('btnRight'), 'right');
 const btnJump = document.getElementById('btnJump');
 btnJump && btnJump.addEventListener('pointerdown', (ev) => { ev.preventDefault(); input.jumpQueued = true; });
+const btnKick = document.getElementById('btnKick'), kickCount = document.getElementById('kickCount');
+btnKick && btnKick.addEventListener('pointerdown', (ev) => { ev.preventDefault(); input.kickQueued = true; });
 
 window.addEventListener('keydown', (ev) => {
   if (ev.code === 'ArrowLeft' || ev.code === 'KeyA') input.keyL = true;
   else if (ev.code === 'ArrowRight' || ev.code === 'KeyD') input.keyR = true;
   else if (ev.code === 'Space' || ev.code === 'ArrowUp' || ev.code === 'KeyW') { input.jumpQueued = true; ev.preventDefault(); }
+  else if (ev.code === 'ArrowDown' || ev.code === 'KeyS') { input.kickQueued = true; ev.preventDefault(); }
+  else if (ev.code === 'Escape' && mode === 'play') pauseGame();
 });
 window.addEventListener('keyup', (ev) => {
   if (ev.code === 'ArrowLeft' || ev.code === 'KeyA') input.keyL = false;
@@ -730,6 +743,17 @@ function step(dt) {
     input.jumpQueued = false;
     if (state.grounded) { state.vy = CFG.jumpSpeed; state.grounded = false; state.crouch = 1; }
   }
+  // skjut med foten (färdighet)
+  if (input.kickQueued) {
+    input.kickQueued = false;
+    if (state.grounded && state.kicksLeft > 0 && state.kickT <= 0) {
+      state.kicksLeft--;
+      state.kickT = 0.6;
+      if (state.speed < CFG.maxKickSpeed) state.speed = Math.min(CFG.maxKickSpeed, state.speed + perks.kickBoost);
+      updateKickButton();
+    }
+  }
+  state.kickT = Math.max(0, state.kickT - dt);
 
   const fx = -Math.sin(state.heading), fz = -Math.cos(state.heading);
   state.x += fx * state.speed * dt;
@@ -753,9 +777,9 @@ function step(dt) {
   const ground = RS.y + 0.02;
   if (state.grounded) {
     const ahead = curPiece.sample(state.z + fz, RA).y + 0.02;
+    // backar: nedför ger fart, uppför bromsar. Rullmotstånd och luftmotstånd bromsar alltid.
     state.speed -= (ahead - ground) * CFG.slopeEffect * dt;
-    if (state.speed < CFG.cruiseSpeed) state.speed += 7 * dt;
-    state.speed -= state.speed * 0.02 * dt;
+    if (state.speed > 0) state.speed -= (CFG.rollFriction * perks.rollFactor + CFG.drag * state.speed * state.speed) * dt;
     const vyGround = (ground - state.y) / dt;
     if (vyGround < state.vy - CFG.gravity * dt * 6 && state.speed > 20) {
       state.grounded = false;
@@ -775,6 +799,14 @@ function step(dt) {
     }
   }
   state.speed = Math.max(0, Math.min(CFG.maxSpeed, state.speed));
+
+  // farten slut? då är rundan över (lite längre väntan om man har skjut kvar)
+  if (state.grounded && state.speed < 0.4) {
+    state.lowTime += dt;
+    if (state.kicksLeft > 0 && !state.kickHinted) { state.kickHinted = true; flash('Tryck Skjut för att få fart!', 2); }
+    if (state.lowTime > (state.kicksLeft > 0 ? 3 : 1.2)) { endRun(false); return; }
+  } else state.lowTime = 0;
+  if (state.speed > 3) state.kickHinted = false;
 
   // tala om när vägen delar sig
   const fork = world.nextFork(state.z);
@@ -801,8 +833,13 @@ function animateRider(dt, steer) {
   const bend = 0.1 + state.crouch * 0.22 + (state.grounded ? Math.sin(state.distance * 0.5) * 0.015 : 0);
   r.body.position.y = -bend;
   r.legs.forEach((l) => { l.scale.y = 1 - bend * 0.55; });
+  // skjut: bakre foten trycker bakåt mot marken
+  const kp = state.kickT > 0 ? Math.sin((1 - state.kickT / 0.6) * Math.PI) : 0;
+  r.legs[1].position.z = 0.08 + kp * 0.4;
+  r.legs[1].position.y = 0.24 - kp * 0.2;
+  r.legs[1].position.x = 0.13 + kp * 0.06;
   r.torso.rotation.x = -0.12 - bend * 0.5 - sp * 0.08;
-  const spread = state.grounded ? 0.2 + Math.abs(steer) * 0.8 + sp * 0.15 : 1.25;
+  const spread = state.grounded ? 0.2 + Math.abs(steer) * 0.8 + sp * 0.15 + kp * 0.4 : 1.25;
   r.arms[0].rotation.z += (-spread - r.arms[0].rotation.z) * Math.min(1, dt * 6);
   r.arms[1].rotation.z += (spread - r.arms[1].rotation.z) * Math.min(1, dt * 6);
   r.arms.forEach((a, i) => { a.rotation.x = Math.sin(t * 2 + i) * 0.08 + 0.15; });
@@ -880,8 +917,139 @@ updateCamera(0, true);
 updateWorld(0, true);
 for (let i = 0; i < 60 && updateProps(20) > 0; i++); // fyll världen direkt vid start
 
+// ============================================================
+//  Rundor och menyer: huvudmeny → spel → paus / slut → färdigheter
+// ============================================================
+let mode = 'menu';
+let freshWorld = true; // världen vid start är oanvänd och kan spelas direkt
+const $ = (id) => document.getElementById(id);
+const screens = { menu: $('screenMenu'), pause: $('screenPause'), over: $('screenOver'), skills: $('screenSkills') };
+let skillsReturn = 'menu';
+
+function show(name) {
+  for (const [k, el] of Object.entries(screens)) if (el) el.hidden = k !== name;
+  document.body.className = `mode-${name === 'play' ? 'play' : 'menu'}`;
+  if (name === 'menu') { $('menuPoints').textContent = progress.points; $('menuBest').textContent = `${progress.best} m`; }
+  if (name === 'skills') renderSkills();
+}
+
+function updateKickButton() {
+  if (!btnKick) return;
+  btnKick.hidden = perks.kicks === 0;
+  kickCount.textContent = state.kicksLeft;
+  btnKick.disabled = state.kicksLeft === 0;
+}
+
+function resetRun() {
+  // ny slumpad värld
+  for (const k of [...tiles.keys()]) freeTile(k);
+  world.disposeAll();
+  for (const k of [...chunks.keys()]) freeChunk(k);
+  SEED = (Math.random() * 0xffffffff) >>> 0;
+  world = createWorld(SEED);
+  hookWorld();
+  seaMat.uniforms.worldPh.value = world.glslUniform;
+  const s0 = world.net.current.sample(0, {});
+  Object.assign(state, { x: s0.x, z: 0, y: s0.y, heading: s0.heading });
+  curPiece = world.update(state.x, state.z);
+  camHeading = state.heading;
+  updateCamera(0, true);
+  updateWorld(0, true);
+  for (let i = 0; i < 60 && updateProps(20) > 0; i++);
+}
+
+function startRun() {
+  if (!freshWorld) resetRun();
+  freshWorld = false;
+  perks = effects(progress);
+  Object.assign(state, {
+    vy: 0, speed: CFG.startSpeed, grounded: true, distance: 0, crouch: 0, air: 0,
+    kicksLeft: perks.kicks, kickT: 0, lowTime: 0, kickHinted: false,
+  });
+  updateKickButton();
+  if (hud.hint) { hud.hint.classList.remove('fade'); setTimeout(() => hud.hint.classList.add('fade'), 5000); }
+  mode = 'play';
+  last = performance.now();
+  show('play');
+}
+
+function pauseGame() { if (mode === 'play') { mode = 'pause'; show('pause'); } }
+function resumeGame() { mode = 'play'; last = performance.now(); show('play'); }
+
+function endRun(quit) {
+  if (mode !== 'play' && mode !== 'pause') return;
+  const meters = Math.floor(state.distance);
+  const gain = Math.floor(meters * POINTS_PER_METER);
+  progress.points += gain;
+  progress.runs++;
+  if (meters > progress.best) progress.best = meters;
+  saveProgress(progress);
+  $('overTitle').textContent = quit ? 'Rundan avslutad' : 'Farten tog slut!';
+  $('overDist').textContent = `${meters} m`;
+  $('overGain').textContent = gain;
+  $('overPoints').textContent = progress.points;
+  mode = 'over';
+  show('over');
+}
+
+function renderSkills() {
+  $('skillPoints').textContent = progress.points;
+  const tree = $('skillTree');
+  tree.innerHTML = '';
+  // rader efter djup i trädet
+  const depth = (s) => (s.requires ? 1 + depth(SKILLS.find((x) => x.id === s.requires.id)) : 0);
+  const rows = [];
+  for (const s of SKILLS) (rows[depth(s)] ||= []).push(s);
+  rows.forEach((row, i) => {
+    if (i > 0) {
+      const link = document.createElement('div');
+      link.className = `tree-link${row.length > 1 ? ' split' : ''}`;
+      tree.appendChild(link);
+    }
+    const rowEl = document.createElement('div');
+    rowEl.className = 'tree-row';
+    for (const s of row) {
+      const lvl = levelOf(progress, s.id), max = s.levels.length;
+      const c = canUnlock(progress, s);
+      const locked = s.soon || (s.requires && levelOf(progress, s.requires.id) < s.requires.level);
+      const node = document.createElement('div');
+      node.className = `node${lvl > 0 ? ' owned' : ''}${locked ? ' locked' : ''}`;
+      const next = lvl < max ? s.levels[lvl].text : 'Fullt uppgraderad';
+      node.innerHTML = `
+        <div class="node-head"><span class="node-icon">${s.icon}</span>
+          <div><div class="node-name">${s.name}</div>
+          <div class="node-level">${s.soon ? 'Kommer snart' : `Nivå ${lvl}/${max}`}</div></div></div>
+        <p>${s.desc}</p>
+        ${s.soon ? '' : `<p class="next">${lvl < max ? 'Nästa: ' : ''}${next}</p>`}`;
+      if (!s.soon && lvl < max) {
+        const b = document.createElement('button');
+        b.className = 'btn';
+        b.disabled = !c.ok;
+        b.textContent = c.ok ? `Lås upp · ${c.cost} p` : locked ? 'Låst' : `Behöver ${s.levels[lvl].cost} p`;
+        b.addEventListener('click', () => { if (unlock(progress, s)) renderSkills(); });
+        node.appendChild(b);
+      }
+      rowEl.appendChild(node);
+    }
+    tree.appendChild(rowEl);
+  });
+}
+
+$('btnStart').addEventListener('click', startRun);
+$('btnAgain').addEventListener('click', startRun);
+$('btnSkills').addEventListener('click', () => { skillsReturn = 'menu'; show('skills'); });
+$('btnOverSkills').addEventListener('click', () => { skillsReturn = 'over'; show('skills'); });
+$('btnSkillsBack').addEventListener('click', () => show(skillsReturn));
+$('btnToMenu').addEventListener('click', () => { mode = 'menu'; show('menu'); });
+$('btnResume').addEventListener('click', resumeGame);
+$('btnQuit').addEventListener('click', () => endRun(true));
+$('menuBtn').addEventListener('click', pauseGame);
+document.querySelectorAll('.js-settings').forEach((b) => b.addEventListener('click', () => window.appMenu && window.appMenu.open()));
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
+show('menu');
+
 const menu = document.getElementById('menu');
-let last = performance.now(), hudTimer = 0;
+let last = performance.now(), hudTimer = 0, idleFrame = 0;
 
 // Automatisk grafikkvalitet: sänk upplösningen (och sedan skuggor) om telefonen inte hinner med
 const quality = { level: 0, frames: 0, time: 0, settle: 1.5 };
@@ -904,8 +1072,11 @@ function adaptQuality(dt) {
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 1 / 20);
   last = now;
-  const paused = menu && !menu.hidden;
-  if (!paused) {
+  const paused = mode !== 'play' || (menu && !menu.hidden);
+  if (paused) {
+    // i menyerna: rita bara var tredje bildruta för att spara batteri
+    if ((idleFrame = (idleFrame + 1) % 3) !== 0) { requestAnimationFrame(frame); return; }
+  } else {
     step(dt);
     updateCamera(dt);
     updateWorld(dt);
@@ -919,10 +1090,6 @@ function frame(now) {
       if (hud.dist) hud.dist.textContent = `${m} m`;
       if (hud.speed) hud.speed.textContent = `${Math.round(state.speed * 3.6)} km/h`;
       if (hud.road) hud.road.textContent = LANES[curPiece.lane].label;
-      if (m > state.best + 50) {
-        state.best = m;
-        try { localStorage.setItem('spel.best', String(m)); } catch { /* ignoreras */ }
-      }
     }
     if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0 && hud.msg) hud.msg.hidden = true; }
   }
@@ -934,6 +1101,8 @@ requestAnimationFrame(frame);
 // För felsökning/test i konsolen: kör spelet framåt utan att rita
 window.__game = {
   state, CFG, world, input,
-  sim(seconds) { for (let t = 0; t < seconds; t += 1 / 30) { step(1 / 30); updateCamera(1 / 30); updateWorld(1 / 30); } },
+  sim(seconds) { for (let t = 0; t < seconds && mode === 'play'; t += 1 / 30) { step(1 / 30); updateCamera(1 / 30); updateWorld(1 / 30); } },
   lane: () => curPiece.lane,
+  startRun,
+  mode: () => mode,
 };

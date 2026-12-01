@@ -156,3 +156,72 @@ body {
 .info dd { margin: 0; overflow-wrap: anywhere; }
 
 [hidden] { display: none !important; }
+
+/* ---------- Lägen: HUD och knappar syns bara när man spelar ---------- */
+body:not(.mode-play) .hud,
+body:not(.mode-play) .controls,
+body:not(.mode-play) #menuBtn,
+body:not(.mode-play) .hint,
+body:not(.mode-play) .hud-msg { display: none; }
+
+.actions { display: flex; align-items: flex-end; gap: 12px; }
+.ctl-kick { position: relative; width: 76px; height: 76px; font-size: 16px; }
+.ctl-kick:active { background: rgba(255, 181, 71, .7); }
+.badge {
+  position: absolute; top: -4px; right: -4px; min-width: 24px; height: 24px; padding: 0 6px;
+  border-radius: 12px; background: var(--accent); color: var(--accent-text);
+  font-size: 14px; line-height: 24px;
+}
+
+/* ---------- Skärmar (meny, paus, resultat, färdigheter) ---------- */
+.screen {
+  position: fixed; inset: 0; z-index: 6;
+  display: flex; align-items: center; justify-content: center;
+  padding: calc(16px + var(--safe-top)) 16px calc(16px + var(--safe-bottom));
+  background: linear-gradient(180deg, rgba(8, 30, 80, .15), rgba(8, 20, 50, .65));
+}
+.card {
+  width: 100%; max-width: 380px;
+  padding: 22px 20px 20px; border-radius: 22px;
+  background: rgba(20, 24, 38, .88); backdrop-filter: blur(6px);
+  box-shadow: 0 16px 40px rgba(0,0,0,.35);
+  text-align: center;
+}
+.card h2 { margin: 0 0 6px; font-size: 24px; }
+.title { margin: 0; font-size: 44px; letter-spacing: 1px; }
+.subtitle { margin: 4px 0 16px; color: var(--muted); }
+.stats { display: flex; gap: 10px; margin-bottom: 8px; }
+.stats > div { flex: 1; padding: 10px; border-radius: 14px; background: var(--surface-2); }
+.stats strong { display: block; font-size: 22px; }
+.stats span { font-size: 13px; color: var(--muted); }
+.result strong { display: block; font-size: 54px; font-weight: 800; margin: 6px 0 0; }
+.gain { margin: 0; font-size: 22px; font-weight: 700; color: var(--accent); }
+.muted { color: var(--muted); margin: 8px 0 4px; }
+
+.screen-skills { display: block; overflow-y: auto; background: rgba(12, 16, 30, .94); }
+.screen-skills[hidden] { display: none; }
+.skills-head { display: flex; align-items: center; gap: 12px; max-width: 520px; margin: 0 auto 8px; }
+.skills-head h2 { flex: 1; margin: 0; font-size: 22px; }
+.points-pill { padding: 6px 12px; border-radius: 14px; background: var(--accent); color: var(--accent-text); }
+.tree { max-width: 520px; margin: 0 auto; padding-bottom: 24px; }
+.tree-row { display: flex; justify-content: center; gap: 12px; position: relative; }
+.tree-link { height: 26px; display: flex; justify-content: center; }
+.tree-link::before { content: ''; width: 3px; background: var(--surface-2); border-radius: 2px; }
+.tree-link.split { position: relative; }
+.tree-link.split::after {
+  content: ''; position: absolute; bottom: 0; left: 25%; right: 25%; height: 3px;
+  background: var(--surface-2); border-radius: 2px;
+}
+.node {
+  flex: 1; max-width: 250px; padding: 14px; border-radius: 16px;
+  background: var(--surface); border: 2px solid var(--surface-2); text-align: left;
+}
+.node.owned { border-color: var(--ok); }
+.node.locked { opacity: .55; }
+.node-head { display: flex; align-items: center; gap: 10px; }
+.node-icon { font-size: 26px; }
+.node-name { font-weight: 700; }
+.node-level { font-size: 13px; color: var(--muted); }
+.node p { margin: 8px 0; font-size: 14px; color: var(--muted); }
+.node .next { color: var(--text); }
+.node .btn { margin-top: 6px; padding: 10px; }

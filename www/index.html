@@ -15,15 +15,15 @@
   <link rel="stylesheet" href="style.css">
   <script src="build.js"></script>
 </head>
-<body>
+<body class="mode-menu">
   <header class="topbar">
     <div class="hud">
       <span id="hudDist" class="hud-dist">0 m</span>
       <span id="hudSpeed" class="hud-speed">0 km/h</span>
       <span id="hudRoad" class="hud-road"></span>
     </div>
-    <button id="menuBtn" class="icon-btn" aria-label="Meny" aria-expanded="false" aria-controls="menu">
-      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    <button id="menuBtn" class="icon-btn" aria-label="Paus">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/></svg>
       <span id="menuDot" class="dot" hidden></span>
     </button>
   </header>
@@ -38,9 +38,62 @@
         <button id="btnLeft" class="ctl" aria-label="Sväng vänster">◀</button>
         <button id="btnRight" class="ctl" aria-label="Sväng höger">▶</button>
       </div>
-      <button id="btnJump" class="ctl ctl-jump" aria-label="Hoppa">Hoppa</button>
+      <div class="actions">
+        <button id="btnKick" class="ctl ctl-kick" aria-label="Skjut" hidden>Skjut<span id="kickCount" class="badge">3</span></button>
+        <button id="btnJump" class="ctl ctl-jump" aria-label="Hoppa">Hoppa</button>
+      </div>
     </div>
   </main>
+
+  <!-- Huvudmeny -->
+  <div id="screenMenu" class="screen">
+    <div class="card">
+      <h1 class="title">Spel</h1>
+      <p class="subtitle">Rulla så långt du kan. Sträckan blir poäng.</p>
+      <div class="stats">
+        <div><strong id="menuPoints">0</strong><span>poäng</span></div>
+        <div><strong id="menuBest">0 m</strong><span>bästa sträcka</span></div>
+      </div>
+      <button id="btnStart" class="btn">Starta</button>
+      <button id="btnSkills" class="btn btn-ghost">Färdigheter</button>
+      <button class="btn btn-ghost js-settings">Inställningar</button>
+    </div>
+  </div>
+
+  <!-- Paus -->
+  <div id="screenPause" class="screen" hidden>
+    <div class="card">
+      <h2>Paus</h2>
+      <button id="btnResume" class="btn">Fortsätt</button>
+      <button id="btnQuit" class="btn btn-ghost">Avsluta rundan</button>
+      <button class="btn btn-ghost js-settings">Inställningar</button>
+    </div>
+  </div>
+
+  <!-- Rundan är slut -->
+  <div id="screenOver" class="screen" hidden>
+    <div class="card">
+      <h2 id="overTitle">Rundan är slut</h2>
+      <div class="result"><strong id="overDist">0 m</strong></div>
+      <p class="gain">+<span id="overGain">0</span> poäng</p>
+      <p class="muted">Du har <strong id="overPoints">0</strong> poäng att använda.</p>
+      <button id="btnAgain" class="btn">Ny runda</button>
+      <button id="btnOverSkills" class="btn btn-ghost">Färdigheter</button>
+      <button id="btnToMenu" class="btn btn-ghost">Till menyn</button>
+    </div>
+  </div>
+
+  <!-- Färdighetsträd -->
+  <div id="screenSkills" class="screen screen-skills" hidden>
+    <div class="skills-head">
+      <button id="btnSkillsBack" class="icon-btn" aria-label="Tillbaka">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg>
+      </button>
+      <h2>Färdigheter</h2>
+      <span class="points-pill"><strong id="skillPoints">0</strong> p</span>
+    </div>
+    <div id="skillTree" class="tree"></div>
+  </div>
 
   <!-- Visas automatiskt när en ny version hittas -->
   <div id="updateBanner" class="banner" hidden>

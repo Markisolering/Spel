@@ -33,7 +33,8 @@ function openMenu(open) {
   ui.backdrop.hidden = !open;
   ui.menuBtn.setAttribute('aria-expanded', String(open));
 }
-ui.menuBtn.addEventListener('click', () => openMenu(ui.menu.hidden));
+// Inställningarna öppnas från spelets menyer (game.js anropar window.appMenu.open)
+window.appMenu = { open: () => openMenu(true), close: () => openMenu(false) };
 ui.backdrop.addEventListener('click', () => openMenu(false));
 
 // ---------- Flikar och grafikinställningar ----------
