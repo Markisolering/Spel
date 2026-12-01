@@ -1,142 +1,153 @@
-// Världen: ett slumpat kustlandskap och ett vägnät som växer fram framför spelaren.
+// Skejtvärlden = ön på världskartan, i skala 1 ruta = 1000 x 1000 meter.
 //
-// Landskapet beskrivs av "u" = avstånd inåt land från strandlinjen:
-//   u < 0 hav, 0–30 strand, sedan en sluttning (där staden ligger) upp mot ett krön.
-// Vägarna går i "filer" på olika u (stranden, staden, kustvägen, krönet). Vid slumpmässiga
-// ställen delar sig vägen och man väljer gren genom att styra. Varje start slumpar om allt.
+// Terrängen räknas fram ur kartans höjder (mapdata.js): ängar, skog, kullar, fjäll, strand
+// och hav hamnar där de ligger på kartan. Vägarna växer fram runt spelaren åt alla håll och
+// delar sig ofta (vänster / rakt fram / höger). Vättarnas stig finns som "Stora vägen".
+// Koordinater: x = österut, z = söderut (meter). Riktning h: framåt = (-sin h, -cos h).
 import * as THREE from './vendor/three.min.js';
 import { rng } from './textures.js';
+import { CELL, M_PER_CELL, COLS, ROWS, height, terrainAt, PATH } from './mapdata.js';
 
-export const HW = 3.5;              // vägens halva bredd
-export const FLAT = HW + 2.5;       // platt zon runt vägen
+export const HW = 3.5;              // vanlig vägs halva bredd
+export const BIG_HW = 5.5;          // stora vägens halva bredd
+export const FLAT = HW + 2.5;       // platt zon runt en vanlig väg
 export const BLEND = 28;            // hur långt ut terrängen formas efter vägen
-export const STEP = 2;              // vägpunkter var 2:a meter (i z-led)
+export const STEP = 2;              // vägpunkter var 2:a meter
 
-export const LANES = {
-  beach: { u: 17, label: 'Stranden' },
-  town: { u: 60, label: 'Staden' },
-  coast: { u: 108, label: 'Kustvägen' },
-  ridge: { u: 228, label: 'Krönet' },
-  forest: { u: 335, label: 'Skogen' },
-  farm: { u: 445, label: 'Ängarna' },
-  mountain: { u: 565, label: 'Fjället' },
+const PX = CELL / M_PER_CELL;       // kartpixlar per meter
+const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const bearing = (x, z, tx, tz) => Math.atan2(-(tx - x), -(tz - z));
+export const HOME = { x: (PATH.home.c + 0.5) * M_PER_CELL, z: (PATH.home.r + 0.5) * M_PER_CELL };
+
+export const REGION_LABEL = {
+  deep: 'Havet', sea: 'Havet', beach: 'Stranden', grass: 'Ängarna', forest: 'Skogen',
+  hills: 'Kullarna', mountain: 'Fjället', peak: 'Toppen', village: 'Hemmet', big: 'Stora vägen',
 };
-const LANE_LIST = ['beach', 'town', 'coast', 'ridge', 'forest', 'farm', 'mountain'];
 
-// Vilken miljö hör ett u-värde (avstånd inåt land) till?
-export function regionAt(u) {
-  if (u < 30) return 'beach';
-  if (u < 175) return 'town';
-  if (u < 280) return 'ridge';
-  if (u < 390) return 'forest';
-  if (u < 500) return 'farm';
-  return 'mountain';
+// Vilken sorts mark (samma som på kartan)
+export function regionAt(x, z) {
+  if (Math.hypot(x - HOME.x, z - HOME.z) < 900) return 'village';
+  const px = x * PX, pz = z * PX;
+  return terrainAt(height(px, pz), px, pz);
 }
 
-const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+// Markhöjd i meter ur kartans höjd (0..1), med små kullar ovanpå
+export function baseH(x, z) {
+  const h = height(x * PX, z * PX);
+  let m;
+  if (h < 0.32) m = (h - 0.32) * 120;          // hav (negativt = djup)
+  else if (h < 0.35) m = (h - 0.32) * 80;      // strand 0–2,4 m
+  else m = 2.4 + (h - 0.35) * 420;             // land: upp till ~170 m på topparna
+  if (m > 2) m += Math.sin(x * 0.013 + z * 0.007) * Math.cos(z * 0.011 - x * 0.005) * 4 * Math.min(1, (m - 2) / 10);
+  return m;
+}
 
-export function createWorld(seed) {
-  const R = rng(seed);
-  const ph = { c1: R() * 6.28, c2: R() * 6.28, h1: R() * 6.28, h2: R() * 6.28, w1: R() * 6.28 };
-
-  // ---------------- Landskapet ----------------
-  const coastX = (z) => 150 + 55 * Math.sin(z * 0.0024 + ph.c1) + 22 * Math.sin(z * 0.0091 + ph.c2);
-  const wig = (z) => 7 * Math.sin(z * 0.011 + ph.w1) + 3 * Math.sin(z * 0.027 + ph.w1 * 2.3);
-  const uAt = (x, z) => coastX(z) - x;
-
-  function baseH(x, z) {
-    const u = coastX(z) - x;
-    if (u < 0) return -14 * (1 - Math.exp(u / 25));
-    if (u < 30) return u * 0.06;
-    const t = u - 30;
-    const bumps = Math.sin(x * 0.031 + z * 0.013 + ph.h1) * Math.cos(z * 0.027 - x * 0.017 + ph.h2);
-    // inåt land: skog och ängar på en högplatå, sedan fjället som reser sig
-    const mtn = smooth((u - 470) / 170);
-    return 1.8 + 85 * (1 - Math.exp(-t / 115)) + 22 * Math.exp(-(((u - 235) / 70) ** 2)) + 95 * mtn
-      + bumps * Math.min(1, t / 40) * (5 + Math.min(t, 300) * 0.03) * (1 + 2.5 * mtn);
+// Havsdjupet som en textur (för grunt vatten och skum i havets shader)
+export function makeDepthTexture() {
+  const x0 = -3000, z0 = -3000, x1 = COLS * M_PER_CELL + 3000, z1 = ROWS * M_PER_CELL + 3000;
+  const w = 512, h = Math.round(w * (z1 - z0) / (x1 - x0));
+  const data = new Uint8Array(w * h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const m = baseH(x0 + (i + 0.5) / w * (x1 - x0), z0 + (j + 0.5) / h * (z1 - z0));
+    data[j * w + i] = Math.max(0, Math.min(255, Math.round(((5 - m) / 30) * 255))); // djup -5..25 m
   }
+  const tex = new THREE.DataTexture(data, w, h, THREE.RedFormat);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return { tex, bounds: new THREE.Vector4(x0, z0, x1 - x0, z1 - z0) };
+}
 
-  // Samma landskap i GLSL (för havets djup, skum och grunt vatten)
-  const glsl = `
-    uniform vec4 worldPh;  // c1, c2, h1, h2
-    float coastX(float z) { return 150.0 + 55.0 * sin(z * 0.0024 + worldPh.x) + 22.0 * sin(z * 0.0091 + worldPh.y); }
-    float baseH(float x, float z) {
-      float u = coastX(z) - x;
-      if (u < 0.0) return -14.0 * (1.0 - exp(u / 25.0));
-      return u * 0.06;
-    }`;
-  const glslUniform = new THREE.Vector4(ph.c1, ph.c2, ph.h1, ph.h2);
-
-  // ---------------- Vägbitar ----------------
+// ---------------------------------------------------------------
+export function createWorld({ seed, start, heading = 0, target = null }) {
+  const R = rng(seed);
   let nextId = 1;
   const pieces = new Set();
-  // spatial hash med vägpunkter, för "närmaste väg"-frågor
-  const CELL = 16, hash = new Map();
+  const CELLH = 16, hash = new Map();
   const key = (i, j) => i * 100003 + j;
 
+  // ---------- vägbitar: polylinjer med punkter var 2:a meter ----------
   class Piece {
-    constructor(parent, laneFrom, laneTo, z0, y0, len, change, sibIndex) {
+    constructor(pts, y0, { parent = null, big = false, sibIndex = 0, offset = 0 } = {}) {
       this.id = nextId++;
-      this.parent = parent;
-      this.children = [];
-      this.laneFrom = laneFrom; this.laneTo = laneTo;
-      this.lane = laneTo;
-      this.uFrom = LANES[laneFrom].u; this.uTo = LANES[laneTo].u;
-      this.zStart = z0; this.zEnd = z0 - len;
-      this.change = change;
-      this.sibIndex = sibIndex;
-      this.rand = rng(seed ^ (this.id * 2654435761));
-      const N = Math.round(len / STEP) + 1;
-      this.N = N;
-      this.X = new Float32Array(N); this.Y = new Float32Array(N); this.SX = new Float32Array(N);
-      this.curbL = new Uint8Array(N).fill(1); this.curbR = new Uint8Array(N).fill(1);
-      for (let i = 0; i < N; i++) this.X[i] = this.xAt(z0 - i * STEP);
-      for (let i = 0; i < N; i++) this.SX[i] = this.xAt(z0 - i * STEP + 0.5) - this.xAt(z0 - i * STEP - 0.5);
-      // höjd: följ landskapet men med begränsad lutning, sedan utjämnad
-      const Yr = new Float32Array(N);
-      Yr[0] = y0;
-      const maxGrade = 0.09;
-      for (let i = 1; i < N; i++) {
-        const ds = STEP * Math.hypot(1, this.SX[i]);
-        const target = Math.max(1.4, baseH(this.X[i], z0 - i * STEP));
-        Yr[i] = Yr[i - 1] + Math.max(-maxGrade * ds, Math.min(maxGrade * ds, target - Yr[i - 1]));
-      }
+      this.parent = parent; this.children = [];
+      this.big = big; this.hw = big ? BIG_HW : HW; this.sibIndex = sibIndex; this.offset = offset;
+      const N = this.N = pts.length;
+      this.X = new Float32Array(N); this.Z = new Float32Array(N); this.Y = new Float32Array(N); this.HD = new Float32Array(N);
+      this.curbL = new Uint8Array(N).fill(big ? 0 : 1); this.curbR = new Uint8Array(N).fill(big ? 0 : 1);
+      for (let i = 0; i < N; i++) { this.X[i] = pts[i].x; this.Z[i] = pts[i].z; }
       for (let i = 0; i < N; i++) {
-        let s = 0, n = 0;
-        for (let k = -6; k <= 6; k++) { const j = Math.min(N - 1, Math.max(0, i + k)); s += Yr[j]; n++; }
-        const w = Math.min(1, i / 8); // första punkten måste matcha föregående bit exakt
-        this.Y[i] = y0 * (1 - w) + (s / n) * w;
+        const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1);
+        this.HD[i] = bearing(this.X[a], this.Z[a], this.X[b], this.Z[b]);
       }
-      this.Y[0] = y0;
+      this.setHeights(y0);
+      // grov omgivande ruta per 64 punkter (för snabba avståndsfrågor)
+      this.boxes = [];
+      for (let a = 0; a < N; a += 64) {
+        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+        for (let i = a; i < Math.min(N, a + 65); i++) { x0 = Math.min(x0, this.X[i]); x1 = Math.max(x1, this.X[i]); z0 = Math.min(z0, this.Z[i]); z1 = Math.max(z1, this.Z[i]); }
+        this.boxes.push({ a, b: Math.min(N - 1, a + 64), x0, x1, z0, z1 });
+      }
       pieces.add(this);
       this.hashKeys = [];
       for (let i = 0; i < N; i++) {
-        const k = key(Math.floor(this.X[i] / CELL), Math.floor((z0 - i * STEP) / CELL));
+        const k = key(Math.floor(this.X[i] / CELLH), Math.floor(this.Z[i] / CELLH));
         let list = hash.get(k);
         if (!list) { list = []; hash.set(k, list); }
         list.push(this, i);
         if (this.hashKeys[this.hashKeys.length - 1] !== k) this.hashKeys.push(k);
       }
     }
-    uAtS(s) { return this.uFrom + (this.uTo - this.uFrom) * smooth(s / this.change); }
-    xAt(z) { return coastX(z) - this.uAtS(this.zStart - z) + wig(z); }
-    contains(z) { return z <= this.zStart + 0.01 && z >= this.zEnd - 0.01; }
-    // värden vid ett z (interpolerat)
-    sample(z, out) {
-      const f = Math.max(0, Math.min(this.N - 1.0001, (this.zStart - z) / STEP));
+    // höjd: följ marken med högst 9 % lutning, utjämnad
+    setHeights(y0) {
+      const N = this.N, Yr = new Float32Array(N);
+      Yr[0] = y0;
+      for (let i = 1; i < N; i++) {
+        const t = Math.max(1.4, baseH(this.X[i], this.Z[i]));
+        Yr[i] = Yr[i - 1] + Math.max(-0.09 * STEP, Math.min(0.09 * STEP, t - Yr[i - 1]));
+      }
+      for (let i = 0; i < N; i++) {
+        let s = 0, n = 0;
+        for (let k = -6; k <= 6; k++) { s += Yr[Math.min(N - 1, Math.max(0, i + k))]; n++; }
+        const w = Math.min(1, i / 8);
+        this.Y[i] = y0 * (1 - w) + (s / n) * w;
+      }
+      this.Y[0] = y0;
+    }
+    sample(f, out) {
+      f = Math.max(0, Math.min(this.N - 1.0001, f));
       const i = Math.floor(f), t = f - i;
       out.x = this.X[i] + (this.X[i + 1] - this.X[i]) * t;
+      out.z = this.Z[i] + (this.Z[i + 1] - this.Z[i]) * t;
       out.y = this.Y[i] + (this.Y[i + 1] - this.Y[i]) * t;
-      out.sx = this.SX[i] + (this.SX[i + 1] - this.SX[i]) * t;
-      out.heading = Math.atan(out.sx);
-      out.piece = this;
+      out.heading = this.HD[i] + wrap(this.HD[i + 1] - this.HD[i]) * t;
       return out;
     }
-    lateral(x, z) {
-      const s = this.sample(z, TMP);
-      return (x - s.x) / Math.hypot(1, s.sx);
+    // närmaste punkt på vägen nära index "hint": index (decimal) och sidavstånd (+ = höger)
+    project(x, z, hint = 0, win = this.N) {
+      let best = Infinity, bi = 0, bl = 0;
+      const a = Math.max(0, Math.floor(hint) - win), b = Math.min(this.N - 2, Math.floor(hint) + win);
+      for (let k = a; k <= b; k++) {
+        const ax = this.X[k], az = this.Z[k], dx = this.X[k + 1] - ax, dz = this.Z[k + 1] - az;
+        const L2 = dx * dx + dz * dz || 1;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2));
+        const qx = ax + dx * t, qz = az + dz * t;
+        const d = (x - qx) ** 2 + (z - qz) ** 2;
+        if (d < best) {
+          best = d; bi = k + t;
+          const h = this.HD[k];
+          bl = (x - qx) * Math.cos(h) - (z - qz) * Math.sin(h);
+        }
+      }
+      return { i: bi, lat: bl, dist: Math.sqrt(best) };
+    }
+    distTo(x, z) {
+      let d = Infinity;
+      for (const bx of this.boxes) d = Math.min(d, Math.hypot(Math.max(bx.x0 - x, 0, x - bx.x1), Math.max(bx.z0 - z, 0, z - bx.z1)));
+      return d;
     }
     dispose() {
+      if (!pieces.has(this)) return;
       pieces.delete(this);
       for (const k of this.hashKeys) {
         const list = hash.get(k);
@@ -145,183 +156,251 @@ export function createWorld(seed) {
         for (let a = 0; a < list.length; a += 2) if (list[a] !== this) out.push(list[a], list[a + 1]);
         if (out.length) hash.set(k, out); else hash.delete(k);
       }
+      if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
       if (this.onDispose) this.onDispose(this);
     }
   }
-  const TMP = {};
 
-  // Närmaste vägpunkt (för terräng, hus och kamera)
-  const NEAR = { d: Infinity, y: 0, piece: null };
-  function nearestRoad(x, z, maxDist = 40) {
+  // närmaste vägpunkt (för terräng, hus och kamera)
+  const NEAR = { d: Infinity, y: 0, piece: null, i: 0 };
+  function nearestRoad(x, z, maxDist = 40, exclude = null) {
     NEAR.d = Infinity; NEAR.piece = null;
-    const r = Math.ceil(maxDist / CELL);
-    const ci = Math.floor(x / CELL), cj = Math.floor(z / CELL);
+    const r = Math.ceil(maxDist / CELLH);
+    const ci = Math.floor(x / CELLH), cj = Math.floor(z / CELLH);
     for (let i = ci - r; i <= ci + r; i++) for (let j = cj - r; j <= cj + r; j++) {
       const list = hash.get(key(i, j));
       if (!list) continue;
       for (let a = 0; a < list.length; a += 2) {
         const p = list[a], k = list[a + 1];
-        const d = Math.hypot(p.X[k] - x, p.zStart - k * STEP - z);
-        if (d < NEAR.d) { NEAR.d = d; NEAR.y = p.Y[k]; NEAR.piece = p; }
+        if (p === exclude) continue;
+        const d = Math.hypot(p.X[k] - x, p.Z[k] - z) - (p.hw - HW); // breda vägar räknas som närmare
+        if (d < NEAR.d) { NEAR.d = d; NEAR.y = p.Y[k]; NEAR.piece = p; NEAR.i = k; }
       }
     }
     return NEAR;
   }
-
-  // Terränghöjd: landskapet, format efter närmaste väg
   function shapeH(b, d, ry) {
     if (d >= FLAT + BLEND) return b;
-    const roadLevel = ry - 0.3;
-    if (d <= FLAT) return roadLevel;
-    return roadLevel + (b - roadLevel) * smooth((d - FLAT) / BLEND);
+    const level = ry - 0.3;
+    if (d <= FLAT) return level;
+    return level + (b - level) * smooth((d - FLAT) / BLEND);
   }
   function terrainH(x, z) {
     const b = baseH(x, z);
-    const n = nearestRoad(x, z, FLAT + BLEND + 4);
+    const n = nearestRoad(x, z, FLAT + BLEND + 8);
     return n.piece ? shapeH(b, n.d, n.y) : b;
   }
 
-  // ---------------- Vägnätet ----------------
-  const root = new Piece(null, 'coast', 'coast', 80, Math.max(1.4, baseH(coastX(80) - LANES.coast.u + wig(80), 80)), 560, 1, 0);
-  const net = { current: root, forkNotified: new Set() };
-
-  function lanesBusy(zTop, zBottom, except) {
-    // filer (index) som används av andra vägbitar i z-intervallet
-    const busy = new Set();
-    for (const p of pieces) {
-      if (except.has(p)) continue;
-      if (p.zEnd > zTop || p.zStart < zBottom) continue;
-      const a = LANE_LIST.indexOf(p.laneFrom), b = LANE_LIST.indexOf(p.laneTo);
-      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) busy.add(i);
+  // ---------- vägen växer fram som en "sköldpadda" ----------
+  const land = (x, z) => {
+    if (x < 300 || z < 300 || x > COLS * M_PER_CELL - 300 || z > ROWS * M_PER_CELL - 300) return -50;
+    return baseH(x, z);
+  };
+  function grow(x, z, h, offset, len, r, pull = 0) {
+    const pts = [{ x, z }];
+    let desired = h + offset, wander = 0;
+    const n = Math.round(len / STEP);
+    for (let i = 1; i < n; i++) {
+      if (i % 10 === 0) {
+        wander = wander * 0.9 + (r() - 0.5) * 0.25;
+        // undvik havet: titta framåt och sväng mot det håll där det finns land
+        const look = 170;
+        if (land(x - Math.sin(h) * look, z - Math.cos(h) * look) < 4) {
+          const L = land(x - Math.sin(h + 0.9) * look, z - Math.cos(h + 0.9) * look);
+          const Rr = land(x - Math.sin(h - 0.9) * look, z - Math.cos(h - 0.9) * look);
+          desired += L > Rr ? 0.45 : -0.45;
+        }
+        // dra mot målet, men inte när man redan är framme (annars går vägen i cirklar)
+        if (pull && target && i * STEP > 40 && Math.hypot(target.x - x, target.z - z) > 150) desired += wrap(bearing(x, z, target.x, target.z) - desired) * pull;
+      }
+      h += Math.max(-0.012, Math.min(0.012, wrap(desired + wander * 0.3 - h)));
+      x += -Math.sin(h) * STEP; z += -Math.cos(h) * STEP;
+      pts.push({ x, z });
     }
-    return busy;
+    return pts;
   }
 
+  // ---------- Stora vägen (vättarnas stig), med rundade hörn ----------
+  const big = (() => {
+    let pts = PATH.pts.slice(1).map((p) => ({ x: p.x * M_PER_CELL, z: p.y * M_PER_CELL }));
+    for (let it = 0; it < 4; it++) {
+      const out = [pts[0]];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        out.push({ x: a.x * 0.75 + b.x * 0.25, z: a.z * 0.75 + b.z * 0.25 }, { x: a.x * 0.25 + b.x * 0.75, z: a.z * 0.25 + b.z * 0.75 });
+      }
+      out.push(pts[pts.length - 1]);
+      pts = out;
+    }
+    const res = [pts[0]];
+    let carry = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], L = Math.hypot(b.x - a.x, b.z - a.z);
+      let t = STEP - carry;
+      while (t <= L) { res.push({ x: a.x + (b.x - a.x) * t / L, z: a.z + (b.z - a.z) * t / L }); t += STEP; }
+      carry = L - (t - STEP);
+    }
+    return new Piece(res, Math.max(1.4, baseH(res[0].x, res[0].z)), { big: true });
+  })();
+
+  // ---------- startvägen och nätet ----------
+  let sx = start.x, sz = start.z;
+  // står man i vattnet (eller utanför kartan): flytta mot Hemmet tills det är land
+  for (let k = 0; k < 200 && land(sx, sz) < 3; k++) { sx += (HOME.x - sx) * 0.05; sz += (HOME.z - sz) * 0.05; }
+  const root = new Piece(grow(sx, sz, heading, 0, 420, R, target ? 0.15 : 0), Math.max(1.4, baseH(sx, sz)));
+  const net = { cur: root, idx: 0, dir: 1, lat: 0, switchT: 0, forkNotified: new Set(), sideSpawned: new Set(), atEnd: false };
+
   function spawnChildren(leaf) {
-    const r = leaf.rand;
-    const own = LANE_LIST.indexOf(leaf.laneTo);
-    const len = 380 + r() * 320;
-    const z0 = leaf.zEnd;
-    const ancestors = new Set([leaf]);
-    const busy = lanesBusy(z0, z0 - len - 400, ancestors);
-    busy.delete(own);
-    // tänkbara mål: filer man kan nå utan att korsa en upptagen fil
-    const reachable = [];
-    for (let dir of [-1, 1]) for (let i = own + dir; i >= 0 && i < LANE_LIST.length && Math.abs(i - own) <= 2; i += dir) {
-      if (busy.has(i)) break;
-      reachable.push(i);
+    const r = rng(seed ^ (leaf.id * 2654435761));
+    const i = leaf.N - 1, x = leaf.X[i], z = leaf.Z[i], h = leaf.HD[i];
+    // vänster / rakt fram / höger – oftast två eller tre val
+    const roll = r();
+    let offs = roll < 0.12 ? [0] : roll < 0.75 ? [[0.7, 0], [0, -0.7], [0.7, -0.7]][Math.floor(r() * 3)] : [0.7, 0, -0.7];
+    // mot ett mål i närheten: en av grenarna drar sig mot målet (det gäller att välja den)
+    let pullIdx = -1;
+    if (target && Math.hypot(target.x - x, target.z - z) < 2600) {
+      const tb = wrap(bearing(x, z, target.x, target.z) - h);
+      let bd = Infinity;
+      offs.forEach((o, k) => { const d = Math.abs(wrap(tb - o)); if (d < bd) { bd = d; pullIdx = k; } });
     }
-    // ingen delning ibland, annars två (ibland tre) grenar
-    let targets = [own];
-    if (reachable.length && r() < 0.8) {
-      const pick = () => reachable.splice(Math.floor(r() * reachable.length), 1)[0];
-      targets.push(pick());
-      if (reachable.length && r() < 0.25) targets.push(pick());
-    }
-    targets = [...new Set(targets)].slice(0, 3);
-    // samma omställningssträcka för alla grenar, så att de aldrig korsar varandra
-    let maxDu = 0;
-    for (const t of targets) maxDu = Math.max(maxDu, Math.abs(LANES[LANE_LIST[t]].u - leaf.uTo));
-    const change = Math.max(160, maxDu * 3.2);
-    const total = Math.max(len, change + 140);
-    const kids = targets.map((t, i) => new Piece(leaf, leaf.laneTo, LANE_LIST[t], z0, leaf.Y[leaf.N - 1], total, change, i));
-    // kantsten tas bort där grenarna fortfarande ligger ihop
-    for (const a of kids) for (const b of kids) {
-      if (a === b) continue;
-      for (let i = 0; i < Math.min(a.N, b.N); i++) {
-        const dx = b.X[i] - a.X[i];
-        if (Math.abs(dx) < HW * 2 + 1.6) { if (dx < 0) a.curbL[i] = 0; else a.curbR[i] = 0; }
-      }
-    }
-    // Höjder vid delningen: grenarna har samma höjd tills de glidit isär i sidled,
-    // sedan får höjdskillnaden bara växa i takt med avståndet (annars ser en
-    // uppförsgren ut som en ramp som reser sig ur den andra vägen).
-    if (kids.length > 1) {
-      const N = Math.min(...kids.map((k) => k.N));
-      const C = new Float32Array(N);
-      for (let i = 0; i < N; i++) { let sum = 0; for (const k of kids) sum += k.Y[i]; C[i] = sum / kids.length; }
-      const maxDiff = (k, i) => {
-        let sep = Infinity;
-        for (const o of kids) if (o !== k) sep = Math.min(sep, Math.abs(o.X[i] - k.X[i]));
-        return Math.max(0, (sep - (HW * 2 + 3)) * 0.4);
-      };
-      for (const k of kids) {
-        const T = new Float32Array(k.N);
-        for (let i = 0; i < k.N; i++) {
-          if (i >= N) { T[i] = k.Y[i]; continue; }
-          const m = maxDiff(k, i);
-          T[i] = C[i] + Math.max(-m, Math.min(m, k.Y[i] - C[i]));
-        }
-        const Y = new Float32Array(k.N);
-        Y[0] = T[0];
-        for (let i = 1; i < k.N; i++) {
-          const ds = STEP * Math.hypot(1, k.SX[i]) * 0.09;
-          Y[i] = Y[i - 1] + Math.max(-ds, Math.min(ds, T[i] - Y[i - 1]));
-          if (i < N) { const m = maxDiff(k, i); Y[i] = C[i] + Math.max(-m, Math.min(m, Y[i] - C[i])); }
-        }
-        for (let i = 1; i < k.N - 1; i++) k.Y[i] = (Y[i - 1] + Y[i] * 2 + Y[i + 1]) / 4;
-        k.Y[0] = Y[0]; k.Y[k.N - 1] = Y[k.N - 1];
-      }
-    }
+    const len = 300 + r() * 260;
+    const kids = offs.map((o, k) => new Piece(grow(x, z, h, o, len, r, k === pullIdx ? 0.35 : 0), leaf.Y[i], { parent: leaf, sibIndex: k, offset: o }));
+    harmonize(kids);
     leaf.children = kids;
     if (net.onSpawn) net.onSpawn(leaf, kids);
   }
 
-  function descendants(p, out = []) {
-    out.push(p);
-    for (const c of p.children) descendants(c, out);
-    return out;
-  }
-
-  // Uppdatera nätet utifrån spelarens position. Returnerar vägbiten man är på.
-  function update(px, pz) {
-    let cur = net.current;
-    // passerat slutet: välj den gren man är närmast
-    while (pz < cur.zEnd && cur.children.length) {
-      let best = cur.children[0], bd = Infinity;
-      for (const c of cur.children) { const d = Math.abs(c.lateral(px, pz)); if (d < bd) { bd = d; best = c; } }
-      cur = best;
-    }
-    // i början av en gren kan man byta till en syskongren som man ligger närmare
-    if (cur.parent && cur.parent.children.length > 1 && cur.zStart - pz < 200) {
-      let bd = Math.abs(cur.lateral(px, pz));
-      for (const c of cur.parent.children) {
-        const d = Math.abs(c.lateral(px, pz));
-        if (d < bd - 0.01) { bd = d; cur = c; }
+  // grenar som delar sig: samma höjd tills de glidit isär, ingen kantsten där de överlappar
+  function harmonize(kids) {
+    if (kids.length < 2) return;
+    const N = Math.min(...kids.map((k) => k.N));
+    const sepOf = (k, i) => { let s = Infinity; for (const o of kids) if (o !== k) s = Math.min(s, Math.hypot(o.X[i] - k.X[i], o.Z[i] - k.Z[i])); return s; };
+    for (const a of kids) for (const b of kids) {
+      if (a === b) continue;
+      for (let i = 0; i < N; i++) {
+        const dx = b.X[i] - a.X[i], dz = b.Z[i] - a.Z[i];
+        if (Math.hypot(dx, dz) < HW * 2 + 1.6) {
+          const side = dx * Math.cos(a.HD[i]) - dz * Math.sin(a.HD[i]);
+          if (side > 0) a.curbR[i] = 0; else a.curbL[i] = 0;
+        }
       }
     }
-    net.current = cur;
-
-    // växa: se till att alla grenar framför har väg minst 900 m fram
-    const front = descendants(cur);
-    if (cur.parent) for (const s of cur.parent.children) if (s !== cur) descendants(s, front);
-    for (const p of front) if (!p.children.length && p.zEnd > pz - 900) spawnChildren(p);
-
-    // städa: bitar långt bakom, och grenar man inte valde
-    for (const p of [...pieces]) {
-      if (p.zEnd > pz + 260) { if (p.parent) p.parent = null; for (const c of p.children) c.parent = null; p.dispose(); continue; }
+    const C = new Float32Array(N);
+    for (let i = 0; i < N; i++) { let s = 0; for (const k of kids) s += k.Y[i]; C[i] = s / kids.length; }
+    for (const k of kids) {
+      const Y = new Float32Array(k.N);
+      Y[0] = k.Y[0];
+      for (let i = 1; i < k.N; i++) {
+        let t = k.Y[i];
+        if (i < N) { const m = Math.max(0, (sepOf(k, i) - (HW * 2 + 3)) * 0.4); t = C[i] + Math.max(-m, Math.min(m, t - C[i])); }
+        Y[i] = Y[i - 1] + Math.max(-0.18, Math.min(0.18, t - Y[i - 1]));
+      }
+      for (let i = 1; i < k.N - 1; i++) k.Y[i] = (Y[i - 1] + Y[i] * 2 + Y[i + 1]) / 4;
     }
-    if (cur.parent && cur.zStart - pz > 260) {
-      for (const s of cur.parent.children) if (s !== cur) for (const d of descendants(s)) d.dispose();
-      cur.parent.children = [cur];
-    }
-    return cur;
   }
 
-  // Nästa delning framför spelaren (för skyltar/HUD)
-  function nextFork(pz) {
-    let p = net.current;
-    for (let n = 0; p && n < 6; n++) {
-      if (p.children.length > 1) return { piece: p, dist: pz - p.zEnd };
-      p = p.children[0];
+  // sidovägar från stora vägen
+  function spawnSide(j, dir) {
+    const r = rng(seed ^ (j * 7919));
+    const x = big.X[j], z = big.Z[j], h = big.HD[j] + (dir < 0 ? Math.PI : 0);
+    const o = r() < 0.5 ? 0.9 : -0.9;
+    const p = new Piece(grow(x, z, h, o, 320 + r() * 200, r), big.Y[j], { offset: o });
+    if (net.onSpawn) net.onSpawn(null, [p]);
+  }
+
+  const S = {};
+  function headingOf(p, f, dir) { return p.sample(f, S).heading + (dir < 0 ? Math.PI : 0); }
+  function descendants(p, out = [], depth = 99) { out.push(p); if (depth > 0) for (const c of p.children) descendants(c, out, depth - 1); return out; }
+
+  // ---------- uppdatera utifrån spelarens position ----------
+  function update(px, pz, playerHeading, dt = 0) {
+    let { cur } = net;
+    net.switchT -= dt;
+    let pr = cur.project(px, pz, net.idx, 14);
+    net.idx = pr.i; net.lat = pr.lat * net.dir;
+    net.atEnd = false;
+    // slutet av en bit: fortsätt på den gren man är närmast
+    if (!cur.big && net.idx >= cur.N - 1.05) {
+      if (cur.children.length) {
+        let best = null, bp = null;
+        for (const c of cur.children) { const q = c.project(px, pz, 0, 12); if (!bp || Math.abs(q.lat) < Math.abs(bp.lat)) { bp = q; best = c; } }
+        cur = best; pr = bp; net.idx = bp.i; net.dir = 1; net.lat = bp.lat;
+      } else net.atEnd = true;
     }
-    return null;
+    if (cur.big && ((net.dir > 0 && net.idx >= cur.N - 1.05) || (net.dir < 0 && net.idx <= 0.05))) net.atEnd = true;
+    // i början av en gren: byt till syskongrenen man ligger närmast
+    if (!cur.big && cur.parent && cur.parent.children.length > 1 && net.idx * STEP < 200) {
+      for (const s of cur.parent.children) {
+        if (s === cur) continue;
+        const q = s.project(px, pz, net.idx, 10);
+        if (Math.abs(q.lat) < Math.abs(net.lat) - 0.01) { cur = s; net.idx = q.i; net.lat = q.lat; net.dir = 1; }
+      }
+    }
+    // korsningar: står man på en annan väg och styr åt dess håll byter man väg
+    if (net.switchT <= 0) {
+      const n = nearestRoad(px, pz, 12);
+      if (n.piece && n.piece !== cur && n.piece !== cur.parent && !cur.children.includes(n.piece) && !(cur.parent && cur.parent === n.piece.parent)) {
+        const q = n.piece, qp = q.project(px, pz, n.i, 8);
+        if (Math.abs(qp.lat) < q.hw - 0.4) {
+          const dirs = q.big ? [1, -1] : [1];
+          let bestDir = 1, bestA = Infinity;
+          for (const d of dirs) { const a = Math.abs(wrap(playerHeading - headingOf(q, qp.i, d))); if (a < bestA) { bestA = a; bestDir = d; } }
+          const curA = Math.abs(wrap(playerHeading - headingOf(cur, net.idx, net.dir)));
+          if (bestA < curA - 0.08 && bestA < 1.2) {
+            cur = q; net.idx = qp.i; net.dir = bestDir; net.lat = qp.lat * bestDir; net.switchT = 1.5;
+          }
+        }
+      }
+    }
+    net.cur = cur;
+
+    // växa: grenar framför ska ha väg minst 900 m bort
+    // (högst två generationer framåt och ett tak för antalet bitar, så att det aldrig skenar)
+    const front = cur.big ? [] : descendants(cur, [], 2);
+    if (!cur.big && cur.parent) for (const s of cur.parent.children) if (s !== cur) descendants(s, front, 1);
+    for (const p of front) {
+      if (pieces.size > 70) break;
+      if (!p.children.length && Math.hypot(p.X[p.N - 1] - px, p.Z[p.N - 1] - pz) < 900) spawnChildren(p);
+    }
+    if (cur.big) {
+      const SP = 300; // en sidoväg ungefär var 600:e meter
+      for (let k = 1; k <= 3; k++) {
+        const j = Math.round((net.idx + net.dir * k * SP / 2) / SP) * SP;
+        if (j <= 0 || j >= big.N - 1 || net.sideSpawned.has(j)) continue;
+        net.sideSpawned.add(j);
+        spawnSide(j, net.dir);
+      }
+    }
+    // städa: bitar långt bort, och grenar man inte valde
+    for (const p of [...pieces]) {
+      if (p === big || p === cur) continue;
+      if (p.distTo(px, pz) > 1500) { p.dispose(); continue; }
+    }
+    if (!cur.big && cur.parent && net.idx * STEP > 260) {
+      for (const s of [...cur.parent.children]) if (s !== cur) for (const d of descendants(s)) d.dispose();
+    }
+    return net;
+  }
+
+  // vägens mitt, höjd och riktning där spelaren är
+  function roadHere(out) {
+    net.cur.sample(net.idx, out);
+    if (net.dir < 0) out.heading += Math.PI;
+    out.hw = net.cur.hw; out.lat = net.lat; out.piece = net.cur;
+    return out;
+  }
+  function roadAhead(meters, out) { return net.cur.sample(net.idx + net.dir * meters / STEP, out); }
+
+  // nästa delning framför (för meddelande och skylt)
+  function nextFork() {
+    const c = net.cur;
+    if (c.big || c.children.length < 2) return null;
+    return { piece: c, dist: (c.N - 1 - net.idx) * STEP };
   }
 
   function disposeAll() { for (const p of [...pieces]) p.dispose(); }
 
   return {
-    disposeAll, seed, coastX, uAt, baseH, terrainH, shapeH, nearestRoad, update, nextFork,
-    pieces, net, glsl, glslUniform, LANES,
+    seed, pieces, net, big, update, roadHere, roadAhead, nextFork, nearestRoad, terrainH, shapeH, disposeAll,
   };
 }

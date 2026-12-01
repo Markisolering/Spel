@@ -1,11 +1,10 @@
 // Målad himmel: djupblå toning, tecknade stackmoln och dimblå berg vid horisonten.
-// Molnen målas på en panoramabild (canvas). Bara den främre halvan av himlen målas,
-// eftersom kameran alltid tittar framåt – då räcker upplösningen till skarpa moln.
+// Molnen målas på en panoramabild (canvas) som går runt hela horisonten.
 import * as THREE from './vendor/three.min.js';
 import { makeCanvas, rng } from './textures.js';
 
-const W = 4096, H = 1536;
-const AZ = 1.75;               // panoramat täcker -AZ..AZ radianer runt "framåt" (-z)
+const W = 6144, H = 1152;
+const AZ = Math.PI;            // panoramat täcker hela varvet (man kan åka åt alla håll)
 const EL0 = -0.03, EL1 = 1.05; // och dessa höjdvinklar
 const PX_AZ = W / (2 * AZ), PX_EL = H / (EL1 - EL0);
 const xOf = (az) => (az + AZ) * PX_AZ;
@@ -128,15 +127,15 @@ function paintPanorama() {
   const hy = yOf(0);
 
   // Stora tornande stackmoln vid horisonten
-  for (let i = 0; i < 7; i++) {
-    const az = -AZ + 0.15 + (i / 6) * (AZ * 2 - 0.3) + (r() - 0.5) * 0.25;
+  for (let i = 0; i < 12; i++) {
+    const az = -AZ + 0.15 + (i / 11) * (AZ * 2 - 0.3) + (r() - 0.5) * 0.25;
     cloud(g, r, az, 0.01 + r() * 0.03, 0.35 + r() * 0.4, 0.3 + r() * 0.3, { haze: 0.12 + r() * 0.12, towers: 1 + Math.floor(r() * 3) });
   }
   // Två riktigt stora molntorn rakt fram (som i bild 1)
   cloud(g, r, 0.32, 0.015, 0.55, 0.62, { haze: 0.1, towers: 3 });
   cloud(g, r, -0.42, 0.03, 0.45, 0.5, { haze: 0.12, towers: 2 });
   // Molnbank längs horisonten (som i bild 3)
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 70; i++) {
     cloud(g, r, -AZ + r() * AZ * 2, 0.005 + r() * 0.03, 0.04 + r() * 0.1, 0.015 + r() * 0.03, { haze: 0.3, flat: 0.6 });
   }
 
@@ -169,11 +168,11 @@ function paintPanorama() {
   }
 
   // Mellanstora moln högre upp
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 30; i++) {
     cloud(g, r, -AZ + r() * AZ * 2, 0.14 + r() * 0.45, 0.12 + r() * 0.26, 0.06 + r() * 0.1, { haze: 0.04, towers: 1 + Math.floor(r() * 2) });
   }
   // Små molntussar utspridda högt upp
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < 120; i++) {
     const el = 0.3 + r() * 0.4;
     const sz = 0.012 + r() * 0.03;
     cloud(g, r, -AZ + r() * AZ * 2, el, sz * (1.2 + r()), sz * (0.5 + r() * 0.3), { towers: 1 });
@@ -223,7 +222,7 @@ export function createSky() {
         vec2 uv = vec2((az + AZ) / (2.0 * AZ), (el - EL0) / (EL1 - EL0));
         if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
           vec4 t = texture2D(map, uv);
-          float fade = smoothstep(0.0, 0.04, uv.x) * smoothstep(1.0, 0.96, uv.x) * smoothstep(1.0, 0.95, uv.y);
+          float fade = smoothstep(1.0, 0.95, uv.y);
           c = mix(c, t.rgb, t.a * fade);
         }
         gl_FragColor = vec4(c, 1.0);

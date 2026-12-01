@@ -11,10 +11,12 @@ När farten tar slut är rundan över och sträckan blir poäng (1 poäng per 10
 (Kraft, Luft, Teknik). Poängen används också på **världskartan** (`www/ui-map.js`), som är ett tower defence: dimvättar kliver
 i land och går längs stigen mot Hemmet. Köp och uppgradera torn (Slangbella, Vattenkanon, Fyrtorn,
 Fyrverkeri) och åk skateboard mellan vågorna för att tjäna fler poäng. Ett köpt torn blir en byggplats:
-man måste åka dit med skateboarden (ca 50 m per ruta) för att det ska byggas. Hinner man inte fram
-kommer en våg, och nästa försök fortsätter från där man kom. Kartan går att zooma (nyp eller − +).
+man måste åka dit med skateboarden för att det ska byggas.
 
-I skejtdelen finns förutom kusten även inlandet: **Skogen**, **Ängarna** och **Fjället**. I Inställningar → Utvecklare finns ett utvecklarläge för att testa färdigheter fritt.
+**Skejtvärlden är ön på kartan** i skala 1 ruta = 1000 × 1000 m (`www/mapdata.js` delas av kartan och
+`www/world.js`). Ängar, skog, kullar, fjäll och strand ligger där de ligger på kartan, och vättarnas stig
+finns som *Stora vägen*. Vägarna delar sig åt alla håll – följ kompassen och välj rätt väg för att nå tornet.
+Var man hamnar efter en runda sparas som ens position. Hinner man inte fram kommer en våg.
 
 **Styrning:** ◀ ▶ eller svep åt sidan för att svänga, tryck på skärmen eller *Hoppa* för att hoppa, *Skjut* (eller ↓) för att sparka fart.
 På dator: piltangenter/A D och mellanslag.

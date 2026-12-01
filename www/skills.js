@@ -54,7 +54,8 @@ const KEY = 'spel.progress';
 export function loadProgress() {
   let p = {};
   try { p = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* privat läge */ }
-  return { points: p.points || 0, best: p.best || 0, runs: p.runs || 0, skills: p.skills || {}, map: p.map || {} };
+  // nya spelare får några startpoäng så att de kan bygga ett första torn
+  return { points: p.points !== undefined ? p.points : 60, best: p.best || 0, runs: p.runs || 0, skills: p.skills || {}, map: p.map || {}, td: p.td };
 }
 
 export function saveProgress(p) {

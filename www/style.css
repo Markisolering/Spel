@@ -304,3 +304,6 @@ body:not(.mode-play) .hud-msg { display: none; }
 .hud-goal { margin-top: 6px; padding: 4px 10px; border-radius: 10px; background: rgba(255, 138, 31, .85); font-size: 14px; font-weight: 700; align-self: flex-start; }
 .journey-note { margin: 10px 0 4px; padding: 10px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }
 .td-zoom { min-width: 40px; font-size: 18px; padding: 6px 10px; }
+
+.hud-goal { display: flex; align-items: center; gap: 6px; font-size: 15px; padding: 6px 12px; }
+.compass { display: inline-block; font-size: 20px; line-height: 1; transition: transform .15s linear; }

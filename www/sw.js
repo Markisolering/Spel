@@ -16,6 +16,7 @@ const ASSETS = [
   './rider.js',
   './post.js',
   './world.js',
+  './mapdata.js',
   './skills.js',
   './ui-skills.js',
   './ui-map.js',
