@@ -780,6 +780,7 @@ const towerGroup = new THREE.Group();
 scene.add(towerGroup);
 const stoneMat = toon('#cfc6b4'), roofMatT = toon('#c4532f'), woodMat = toon('#9a7550'), flagMat = toon('#ff8a1f', { side: THREE.DoubleSide });
 const beaconMat = new THREE.MeshBasicMaterial({ color: '#ffb02e', transparent: true, opacity: 0.6, depthWrite: false, fog: false, blending: THREE.AdditiveBlending });
+const TOWER_COLORS = { sling: '#c97a3a', water: '#3f8fd8', light: '#ffd23f', fire: '#ff6a2a' };
 let arrivalTower = null;
 function buildTowers(targetKey, builtNow = null) {
   for (const c of [...towerGroup.children]) towerGroup.remove(c);
@@ -792,11 +793,20 @@ function buildTowers(targetKey, builtNow = null) {
     g.position.set(x, y, z);
     if (t.built || key === builtNow) {
       if (key === builtNow) { arrivalTower = g; g.scale.y = 0.05; }
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(3, 3.6, 16, 12), stoneMat); body.position.y = 8; addOutline(body, 0.05);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(4.2, 6, 12), roofMatT); roof.position.y = 19; addOutline(roof, 0.05);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 5, 6), woodMat); pole.position.y = 24;
-      const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.4), flagMat); flag.position.set(1.2, 25.6, 0);
-      g.add(body, roof, pole, flag);
+      // högt stentorn med en lysande lykta i tornets färg (syns långt bort)
+      const col = TOWER_COLORS[t.type] || '#ff8a1f';
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 4.4, 26, 14), stoneMat); body.position.y = 13; addOutline(body, 0.05);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(3.75, 3.75, 1.2, 14), toon(col)); band.position.y = 22; addOutline(band, 0.04);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(2.4, 16, 12), new THREE.MeshBasicMaterial({ color: col, fog: false }));
+      lamp.position.y = 28.5;
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(4.8, 7, 14), roofMatT); roof.position.y = 33.5; addOutline(roof, 0.05);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 6, 6), woodMat); pole.position.y = 40;
+      const flag = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.8), toon(col, { side: THREE.DoubleSide })); flag.position.set(1.5, 42, 0);
+      const glow = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 260, 10, 1, true),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.22, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+      glow.position.y = 160;
+      g.add(body, band, lamp, roof, pole, flag, glow);
+      g.userData = { type: t.type, top: 28.5 };
     } else {
       // byggplats: ställning av trä
       for (const [dx, dz] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) {
@@ -1062,15 +1072,16 @@ function animateRider(dt, steer) {
 //  En vätte på kartan = 15 vättar här. Tornen gör sitt som vanligt (syns om man står nära).
 // ============================================================
 const V3 = {
-  fog: { hp: 1.6, speed: 2.2, dps: 5, scale: 1, color: '#eef3fa' },
-  fast: { hp: 1, speed: 3.6, dps: 4, scale: 0.8, color: '#ffffff' },
-  heavy: { hp: 5, speed: 1.5, dps: 10, scale: 1.4, color: '#b9c3d6' },
-  boss: { hp: 25, speed: 1.2, dps: 25, scale: 2.4, color: '#6f7d99' },
+  fog: { hp: 1.6, speed: 2.6, dps: 2.5, scale: 1, color: '#eef3fa' },
+  fast: { hp: 1, speed: 4, dps: 2, scale: 0.8, color: '#ffffff' },
+  heavy: { hp: 5, speed: 1.8, dps: 5, scale: 1.4, color: '#b9c3d6' },
+  boss: { hp: 25, speed: 1.4, dps: 12, scale: 2.4, color: '#6f7d99' },
 };
 const PER_ENEMY = 15;
-const vatteGeo = new THREE.LatheGeometry([[0, 1.75], [0.3, 1.7], [0.48, 1.5], [0.55, 1.1], [0.6, 0.6], [0.72, 0.12], [0.5, 0.0]].map(([x, y]) => new THREE.Vector2(x, y)), 14);
+// profilen nedifrån och upp, så att ytorna vänder utåt (annars blir vättarna svarta)
+const vatteGeo = new THREE.LatheGeometry([[0.5, 0.0], [0.72, 0.12], [0.6, 0.6], [0.55, 1.1], [0.48, 1.5], [0.3, 1.7], [0.001, 1.75]].map(([x, y]) => new THREE.Vector2(x, y)), 14);
 const VMAX = 260;
-const vBody = new THREE.InstancedMesh(vatteGeo, toon('#ffffff'), VMAX);
+const vBody = new THREE.InstancedMesh(vatteGeo, toon('#ffffff', { side: THREE.DoubleSide }), VMAX);
 const vOutline = new THREE.InstancedMesh(vatteGeo, outlineMaterial(0.025, '#1d2a3a'), VMAX);
 vOutline.instanceMatrix = vBody.instanceMatrix;
 const vEyes = new THREE.InstancedMesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: '#1d2433' }), VMAX * 2);
@@ -1080,6 +1091,7 @@ vBody.setColorAt(0, WHITE); shotMesh.setColorAt(0, WHITE);
 const fxGroup = new THREE.Group();
 scene.add(fxGroup);
 
+const FIGHT_RANGE = 250; // så långt från Stora vägen man kan välja att slåss
 let fight = null;
 let arrival = null;
 const fightUI = {
@@ -1118,12 +1130,12 @@ const pathDOf = (bi) => PATH.seg[1] + (bi / (world.big.N - 1)) * (PATH.len - PAT
 
 function startFight() {
   if (mode !== 'play' || fight || arrival) return;
-  const bi = world.bigIndexNear(state.x, state.z, 60);
+  const bi = world.bigIndexNear(state.x, state.z, FIGHT_RANGE);
   if (bi === null) return;
   const big = world.big, h = big.HD[bi];
   const lat = Math.max(-(BIG_HW + 12), Math.min(BIG_HW + 12, (state.x - big.X[bi]) * Math.cos(h) - (state.z - big.Z[bi]) * Math.sin(h)));
   fight = {
-    bi, lat, hp: 100, max: 100, vattar: [], groups: [], pending: [], lastRelease: -99, shots: [], kills: 0, cd: 0, t: 0,
+    bi, lat, hp: 100, max: 100, vattar: [], groups: [], pending: [], towerShots: [], lastRelease: -99, shots: [], kills: 0, cd: 0, t: 0,
     yaw: h + Math.PI, pitch: -0.04, weapon: weaponOf(progress), shoot: false, msgShown: false,
   };
   state.speed = 0;
@@ -1145,7 +1157,7 @@ function releaseGroup(e) {
   const g = { e, alive: 0, done: 0 };
   fight.groups.push(g);
   for (let k = 0; k < PER_ENEMY; k++) {
-    const i = fight.bi - 30 - k * 1.5 - Math.random() * 3;
+    const i = Math.max(Math.random() * 3, fight.bi - 30 - k * 1.5 - Math.random() * 3); // alltid på vägen
     const lat = (Math.random() * 2 - 1) * (BIG_HW - 0.8);
     const p = bigPoint(i, lat);
     fight.vattar.push({ g, type: e.type, T, i, lat, x: p.x, z: p.z, y: p.y, hp: T.hp * mul, alive: true, bob: Math.random() * 6 });
@@ -1154,7 +1166,7 @@ function releaseGroup(e) {
 }
 
 function killVatte(v, byTower = false) {
-  if (!v.alive) return;
+  if (!v.alive || !v.g) return;
   v.alive = false;
   v.g.alive--; v.g.done++;
   if (!byTower) {
@@ -1163,6 +1175,36 @@ function killVatte(v, byTower = false) {
     if (v.g.e && v.g.e.hp > 0) v.g.e.hp -= v.g.e.max / PER_ENEMY + 1e-6;
   }
   fx('poof', v.x, v.y + 1, v.z);
+}
+
+// ett torn skjuter på en vätte (syns när man står nära)
+const towerShotMats = {
+  sling: toon('#7d7468'), water: new THREE.MeshBasicMaterial({ color: '#5fb8ff', transparent: true, opacity: 0.85 }),
+  fire: new THREE.MeshBasicMaterial({ color: '#ff7a1f' }),
+  light: new THREE.MeshBasicMaterial({ color: '#fff1a0', transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
+};
+function towerShot(tw, v) {
+  v.doomed = true;
+  const from = { x: tw.x, y: tw.y + 28.5, z: tw.z };
+  const dist = Math.hypot(v.x - from.x, v.y - from.y, v.z - from.z);
+  const ts = { type: tw.type, from, v, t: 0, dist, dur: tw.type === 'light' ? 0.35 : dist / (tw.type === 'fire' ? 45 : 60) };
+  if (tw.type === 'light') {
+    // ljusstråle från lyktan till vätten
+    const len = dist, geo = new THREE.CylinderGeometry(0.5, 0.5, len, 8, 1, true).translate(0, len / 2, 0).rotateX(Math.PI / 2);
+    ts.mesh = new THREE.Mesh(geo, towerShotMats.light.clone());
+    ts.mesh.position.set(from.x, from.y, from.z);
+    ts.mesh.lookAt(v.x, v.y + 1, v.z);
+    ts.beam = true;
+    killVatte(v, true);
+    ts.v = { x: v.x, y: v.y, z: v.z, alive: false };
+  } else {
+    const r = tw.type === 'fire' ? 0.8 : tw.type === 'sling' ? 0.6 : 0.5;
+    ts.mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), towerShotMats[tw.type]);
+    if (tw.type !== 'sling') ts.trail = [0, 1, 2, 3].map((n) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r * (0.8 - n * 0.15), 8, 6), towerShotMats[tw.type]); fxGroup.add(m); m.userData = { keep: true }; return m; });
+  }
+  ts.mesh.userData = { keep: true };
+  fxGroup.add(ts.mesh);
+  fight.towerShots.push(ts);
 }
 
 function fx(kind, x, y, z, x2, y2, z2) {
@@ -1204,38 +1246,73 @@ function fightStep(dt) {
   while (f.pending.length && (f.pending[0].hp <= 0 || !run || !run.enemies.includes(f.pending[0]))) f.pending.shift();
   if (f.pending.length && (f.vattar.length < 5 || f.t - f.lastRelease > 25)) { releaseGroup(f.pending.shift()); f.lastRelease = f.t; }
 
-  // torn som skadat en kartvätte: ta bort motsvarande antal vättar här (med en stråle om tornet är nära)
+  // torn som skadat en kartvätte: lika många vättar här träffas av tornets projektiler
   for (const g of f.groups) {
     if (!g.e) continue;
     const gone = !run || !run.enemies.includes(g.e) || g.e.hp <= 0;
-    const expected = gone ? 0 : Math.ceil(Math.max(0, g.e.hp) / g.e.max * PER_ENEMY) - g.done + g.alive;
-    let extra = g.alive - Math.max(0, Math.min(g.alive, gone ? 0 : Math.ceil(Math.max(0, g.e.hp) / g.e.max * PER_ENEMY)));
+    const shouldLive = gone ? 0 : Math.ceil(Math.max(0, g.e.hp) / g.e.max * PER_ENEMY);
+    let living = 0;
+    for (const v of f.vattar) if (v.g === g && v.alive && !v.doomed) living++;
+    let extra = living - Math.min(living, shouldLive);
     for (const v of f.vattar) {
       if (extra <= 0) break;
-      if (v.g !== g || !v.alive) continue;
+      if (v.g !== g || !v.alive || v.doomed) continue;
       const tw = nearestTowerTo(v.x, v.z);
-      if (tw && Math.hypot(tw.x - P.x, tw.z - P.z) < 400) fx('tracer', tw.x, tw.y + 20, tw.z, v.x, v.y + 1, v.z);
-      killVatte(v, true);
+      if (tw && Math.hypot(tw.x - P.x, tw.z - P.z) < 1500) towerShot(tw, v); else killVatte(v, true);
       extra--;
     }
-    void expected;
   }
+  // tornens projektiler
+  for (const ts of f.towerShots) {
+    ts.t += dt;
+    const k = Math.min(1, ts.t / ts.dur), v = ts.v;
+    const tx = v.x, ty = v.y + 1, tz = v.z;
+    if (ts.beam) { ts.mesh.material.opacity = 0.9 * (1 - k); }
+    else {
+      const arc = ts.type === 'sling' ? Math.sin(k * Math.PI) * ts.dist * 0.15 : 0;
+      ts.mesh.position.set(ts.from.x + (tx - ts.from.x) * k, ts.from.y + (ty - ts.from.y) * k + arc, ts.from.z + (tz - ts.from.z) * k);
+      if (ts.trail) for (let n = 0; n < ts.trail.length; n++) { const kk = Math.max(0, k - (n + 1) * 0.04); ts.trail[n].position.set(ts.from.x + (tx - ts.from.x) * kk, ts.from.y + (ty - ts.from.y) * kk, ts.from.z + (tz - ts.from.z) * kk); }
+    }
+    if (k >= 1) {
+      ts.done = true;
+      if (ts.type === 'fire') fx('boom', tx, ty, tz);
+      if (ts.type === 'water') fx('poof', tx, ty, tz);
+      killVatte(v, true);
+    }
+  }
+  for (const ts of f.towerShots) if (ts.done) { for (const m of [ts.mesh, ...(ts.trail || [])]) { fxGroup.remove(m); m.geometry.dispose(); } }
+  f.towerShots = f.towerShots.filter((ts) => !ts.done);
 
-  // vättarna går längs vägen; är man nära går de på en
+  // vättarna går längs vägen. Står man på vägen går de rakt mot en; annars bara om man är nära.
+  const onRoad = Math.abs(f.lat) < BIG_HW + 2;
+  let attackers = 0;
   for (const v of f.vattar) {
     if (!v.alive) continue;
     const dP = Math.hypot(v.x - P.x, v.z - P.z);
+    const ahead = v.i < f.bi + 2; // har inte passerat mig än
     let tx, tz;
-    if (dP < 8) { tx = P.x; tz = P.z; }
+    if ((onRoad && ahead && dP < 70) || dP < 8) { tx = P.x; tz = P.z; v.i = Math.max(v.i, f.bi - dP / STEP); }
     else { v.i += (v.T.speed / STEP) * dt; const q = bigPoint(v.i + 2, v.lat, VP); tx = q.x; tz = q.z; }
-    const dx = tx - v.x, dz = tz - v.z, d = Math.hypot(dx, dz);
-    if (dP < 1.3 + v.T.scale * 0.4) f.hp -= v.T.dps * dt; // nära: den skadar mig
-    else if (d > 0.01) { const sp = Math.min(d, v.T.speed * dt); v.x += dx / d * sp; v.z += dz / d * sp; }
+    let dx = tx - v.x, dz = tz - v.z;
+    // knuffa isär så att de inte står i en hög
+    for (const u of f.vattar) {
+      if (u === v || !u.alive) continue;
+      const ox = v.x - u.x, oz = v.z - u.z, od = Math.hypot(ox, oz), min = 0.9 * (v.T.scale + u.T.scale);
+      if (od > 0.001 && od < min) { dx += ox / od * (min - od) * 4; dz += oz / od * (min - od) * 4; }
+    }
+    const d = Math.hypot(dx, dz);
+    const reach = 1.3 + v.T.scale * 0.4;
+    if (dP < reach && attackers < 5) { f.hp -= v.T.dps * dt; attackers++; v.attack = true; } // nära: den skadar mig
+    else v.attack = false;
+    if (d > 0.01 && !(v.attack && dP < reach * 0.8)) { const sp = Math.min(d, v.T.speed * dt); v.x += dx / d * sp; v.z += dz / d * sp; }
     v.y = world.terrainH(v.x, v.z);
     const n = world.nearestRoad(v.x, v.z, 8);
     if (n.piece && n.d < BIG_HW) v.y = Math.max(v.y, n.y + 0.05);
-    // har den gått förbi (och inte bryr sig om mig)? då fortsätter den mot Hemmet
-    if (v.i > f.bi + 18 && dP > 10) { v.alive = false; v.g.alive--; v.g.done++; }
+    // efter en stund vid mig går den vidare förbi (och det kostar mig lite hp)
+    if (dP < reach) { v.stay = (v.stay || 0) + dt; if (v.stay > 6) { v.i = f.bi + 4; v.stay = -99; } }
+    if (v.i > f.bi + 3 && dP > 3 && !v.passing) { v.passing = true; }
+    if (v.passing) { v.i += (v.T.speed / STEP) * dt; }
+    if (v.i > f.bi + 18 && dP > 10) { v.alive = false; v.g.alive--; v.g.done++; f.hp -= 3 * v.T.scale; f.passed = (f.passed || 0) + 1; }
   }
   // grupper som är klara: kartans vätte fortsätter (med den hälsa den har kvar)
   for (const g of f.groups) {
@@ -1273,6 +1350,7 @@ function fightStep(dt) {
 
   // effekter
   for (const o of [...fxGroup.children]) {
+    if (o.userData.keep) continue;
     o.userData.t -= dt;
     if (o.material.opacity !== undefined && o.userData.kind !== 'tracer') { o.material.opacity = 0.8 * o.userData.t / o.userData.max; o.scale.setScalar(1 + (1 - o.userData.t / o.userData.max) * 1.5); }
     if (o.userData.t <= 0) { fxGroup.remove(o); o.geometry.dispose(); o.material.dispose(); }
@@ -1333,14 +1411,14 @@ function nearestTowerTo(x, z) {
     if (!t.built) continue;
     const { c, r } = parseCell(key);
     const tx = (c + 0.5) * M_PER_CELL, tz = (r + 0.5) * M_PER_CELL, d = Math.hypot(tx - x, tz - z);
-    if (d < bd) { bd = d; best = { x: tx, z: tz, y: Math.max(1, baseH(tx, tz)) }; }
+    if (d < bd) { bd = d; best = { x: tx, z: tz, y: Math.max(1, baseH(tx, tz)), type: t.type }; }
   }
   return best;
 }
 
 function endFight(reason) {
   if (!fight) return;
-  const kills = fight.kills;
+  const kills = fight.kills, bi = fight.bi, yaw = fight.yaw;
   worldMap.fight.end();
   if (worldMap.fight.run) worldMap.fight.finish(); // resten av vågen avgörs på kartan
   const msg = worldMap.fight.message;
@@ -1349,8 +1427,19 @@ function endFight(reason) {
   for (const o of [...fxGroup.children]) fxGroup.remove(o);
   document.body.classList.remove('fighting');
   fightUI.hud.hidden = true; fightUI.cross.hidden = true; fightUI.shoot.hidden = true;
-  const title = reason === 'ko' ? 'Du blev omkullknuffad!' : reason === 'done' ? 'Vågen är över!' : 'Striden avbröts';
-  endRun(reason === 'quit', false, { title, note: `Du besegrade ${kills} vättar. ${msg ? msg.text : ''}` });
+  const summary = `Du besegrade ${kills} vättar. ${msg ? msg.text : ''}`;
+  if (reason === 'ko') {
+    endRun(false, false, { title: 'Du blev omkullknuffad!', note: summary });
+    return;
+  }
+  // annars: kliv upp på brädan och åk vidare på Stora vägen
+  const big = world.big;
+  const dir = Math.cos(wrapA(yaw - big.HD[bi])) >= 0 ? 1 : -1;
+  world.placeOnBig(bi, dir);
+  world.roadHere(RS);
+  Object.assign(state, { x: RS.x, z: RS.z, y: RS.y + 0.05, heading: RS.heading, speed: 9, vy: 0, grounded: true, lowTime: 0 });
+  camHeading = state.heading;
+  flash(`${reason === 'done' ? 'Vågen är över!' : 'Striden avslutad.'}\n${summary}`, 4);
 }
 
 // ---------- framme vid tornet: stanna och se det byggas ----------
@@ -1527,7 +1616,7 @@ function resumeGame() { mode = 'play'; last = performance.now(); show('play'); }
 
 function endRun(quit, arrived = false, fightInfo = null) {
   if (mode !== 'play' && mode !== 'pause') return;
-  if (fight) { endFight('quit'); return; }
+  if (fight) { const k = fight.kills; endFight('quit'); fightInfo = fightInfo || { title: 'Rundan avslutad', note: `Du besegrade ${k} vättar.` }; }
   arrival = null;
   const meters = Math.floor(state.distance);
   const gain = Math.floor(meters * POINTS_PER_METER * perks.pointsFactor);
@@ -1594,6 +1683,15 @@ $('btnQuit').addEventListener('click', () => endRun(true));
 $('menuBtn').addEventListener('click', pauseGame);
 document.querySelectorAll('.js-settings').forEach((b) => b.addEventListener('click', () => window.appMenu && window.appMenu.open()));
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
+// Androids bakåtknapp: backa ett steg (från huvudmenyn stängs appen)
+window.addEventListener('app-back', () => {
+  if (current === 'play') pauseGame();
+  else if (current === 'pause') resumeGame();
+  else if (current === 'skills') show(skillsReturn);
+  else if (current === 'map') show('menu');
+  else if (current === 'over') { mode = 'menu'; show('menu'); }
+  else if (window.appExit) window.appExit();
+});
 show('menu');
 
 const menu = document.getElementById('menu');
@@ -1639,7 +1737,7 @@ function frame(now) {
       if (hud.dist) hud.dist.textContent = `${m} m`;
       if (hud.speed) hud.speed.textContent = `${Math.round(state.speed * 3.6)} km/h`;
       if (hud.road) hud.road.textContent = world.net.cur.big ? REGION_LABEL.big : REGION_LABEL[regionAt(state.x, state.z)];
-      fightUI.btn.hidden = !!(fight || arrival || mode !== 'play' || world.bigIndexNear(state.x, state.z, 45) === null);
+      fightUI.btn.hidden = !!(fight || arrival || mode !== 'play' || world.bigIndexNear(state.x, state.z, FIGHT_RANGE) === null);
       if (fight) {
         fightUI.hp.style.width = `${Math.max(0, fight.hp)}%`;
         fightUI.hpText.textContent = `${Math.ceil(Math.max(0, fight.hp))} hp`;

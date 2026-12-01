@@ -1,6 +1,6 @@
 {
   "name": "spel",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "description": "Mobilspel – webbapp (PWA) och Android-app med inbyggd uppdatering",
   "scripts": {
@@ -15,5 +15,8 @@
     "@capacitor/cli": "^8.0.0",
     "@capacitor/core": "^8.0.0",
     "three": "^0.187.0"
+  },
+  "dependencies": {
+    "@capacitor/app": "^8.1.2"
   }
 }

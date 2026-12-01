@@ -417,9 +417,14 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
 
   // ---------- start: på en sparad väg om det finns en nära, annars en ny ----------
   let sx = start.x, sz = start.z;
-  for (let k = 0; k < 200 && land(sx, sz) < 3; k++) { sx += (HOME.x - sx) * 0.05; sz += (HOME.z - sz) * 0.05; }
+  const nearBigStart = nearestBig(sx, sz, 250, 2);
+  for (let k = 0; k < 200 && nearBigStart === null && land(sx, sz) < 3; k++) { sx += (HOME.x - sx) * 0.05; sz += (HOME.z - sz) * 0.05; }
   streamRoads(sx, sz);
-  {
+  if (nearBigStart !== null) {
+    // nära Stora vägen: börja på den, i den riktning som passar bäst
+    const fwd = Math.abs(wrap(headingOf(big, nearBigStart, 1) - heading)), back = Math.abs(wrap(headingOf(big, nearBigStart, -1) - heading));
+    net.cur = big; net.idx = nearBigStart; net.dir = fwd <= back ? 1 : -1;
+  } else {
     const n = nearestRoad(sx, sz, 80);
     if (n.piece) {
       const q = n.piece, pr = q.project(sx, sz, n.i, 30);
@@ -529,11 +534,14 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
 
   function disposeAll() { for (const p of [...pieces]) p.unload(); }
 
+  // ställ spelaren på Stora vägen (efter en strid)
+  function placeOnBig(i, dir) { net.cur = big; net.idx = i; net.dir = dir; net.switchT = 1; net.forkFrom = null; }
+
   // var på stora vägen är en punkt (index), och hur långt längs stigen
   function bigIndexNear(x, z, maxD = 80) { return nearestBig(x, z, maxD, 2); }
 
   return {
     seed, pieces, net, big, update, roadHere, roadAhead, nextFork, nearestRoad, terrainH, shapeH, disposeAll,
-    continuations, bigIndexNear, flush: () => saveRoadStore(store, true),
+    continuations, bigIndexNear, placeOnBig, flush: () => saveRoadStore(store, true),
   };
 }

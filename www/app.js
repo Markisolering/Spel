@@ -35,6 +35,16 @@ function openMenu(open) {
 }
 // Inställningarna öppnas från spelets menyer (game.js anropar window.appMenu.open)
 window.appMenu = { open: () => openMenu(true), close: () => openMenu(false) };
+
+// Androids bakåtknapp: backa i spelets menyer i stället för att stänga appen
+const AppPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+if (AppPlugin && AppPlugin.addListener) {
+  AppPlugin.addListener('backButton', () => {
+    if (!ui.menu.hidden) { openMenu(false); return; }
+    window.dispatchEvent(new CustomEvent('app-back'));
+  });
+}
+window.appExit = () => { if (AppPlugin && AppPlugin.exitApp) AppPlugin.exitApp(); };
 ui.backdrop.addEventListener('click', () => openMenu(false));
 
 // ---------- Flikar och grafikinställningar ----------
