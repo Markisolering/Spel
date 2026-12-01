@@ -36,6 +36,7 @@ en ruta högst upp när en ny version finns.
 | `www/rider.js` | Skejtaren (kläder, ryggsäck, bräda). |
 | `www/textures.js` | Texturer som målas i koden: gräs, betong, husfönster, grästuvor. |
 | `www/outline.js` | Tuschkonturer runt figurer och hus. |
+| `www/post.js` | Handritad efterbehandling: tuschlinjer, darr, papper och färgton. |
 | `www/vendor/three.min.js` | 3D-biblioteket three.js. Byggs om med `npm run vendor`. |
 | `www/app.js` | App-skalet: meny, versionsinfo och uppdateringslogik. |
 | `www/sw.js` | Service worker: offline-stöd och uppdateringar för webbappen. Lägg till nya filer i listan `ASSETS`. |

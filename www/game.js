@@ -6,6 +6,7 @@ import { rng, toonRamp, detailTexture, roadTexture, wallTexture, tuftTexture } f
 import { outlineMaterial } from './outline.js';
 import { createSky } from './sky.js';
 import { createRider } from './rider.js';
+import { createPost } from './post.js';
 
 // ============================================================
 //  Inställningar (lätta att skruva på)
@@ -70,7 +71,7 @@ const TERRAIN_GLSL = `
 //  Grundläggande three.js-uppsättning
 // ============================================================
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -201,7 +202,10 @@ function rebuildTerrain(mesh, cx, cz) {
   const pos = geo.attributes.position.array, col = geo.attributes.color.array, uv = geo.attributes.uv.array;
   for (let i = 0, j = 0; i < pos.length; i += 3, j += 2) {
     const x = base[i] + cx, z = base[i + 2] + cz;
-    const h = terrainH(x, z);
+    let h = terrainH(x, z);
+    // rutnätet ligger snett mot vägen: håll punkter nära vägen under vägytan,
+    // annars kan sluttningens trianglar sticka upp över vägkanten
+    if (Math.abs(x - roadX(z)) < FLAT + mesh.userData.cell * 1.6) h = Math.min(h, roadY(z) - 0.3);
     pos[i] = x; pos[i + 1] = h - mesh.userData.lower; pos[i + 2] = z;
     uv[j] = x / 7; uv[j + 1] = z / 7;
     const c = terrainColor(x, z, h);
@@ -456,9 +460,9 @@ function buildSegment(k) {
     const z = z0 - r() * SEG;
     const side = r();
     let d;
-    if (side < 0.55) d = -HW - 0.7 - Math.pow(r(), 2) * 25;
-    else if (side < 0.75) d = RAIL + 0.3 + r() * 1.2;
-    else d = FLAT + r() * 30;
+    if (side < 0.55) d = -HW - 2.5 - Math.pow(r(), 2) * 25;
+    else if (side < 0.75) d = RAIL + 0.6 + r() * 1.2;
+    else d = FLAT + 1 + r() * 30;
     const x = roadX(z) + d;
     const y = terrainH(x, z) - 0.05;
     const sc = 0.6 + r() * 0.8;
@@ -588,8 +592,8 @@ function step(dt) {
 
   // Räcket på havssidan: studsa tillbaka
   const d = state.x - roadX(state.z);
-  if (d > RAIL - 0.35) {
-    state.x = roadX(state.z) + RAIL - 0.35;
+  if (d > HW - 0.3) {
+    state.x = roadX(state.z) + HW - 0.3;
     state.heading = roadHeading + 0.12;
     state.speed -= state.speed * 1.5 * dt;
   }
@@ -664,8 +668,13 @@ function updateCamera(dt, snap = false) {
   const back = 3.4 + state.speed * 0.03, up = 1.65;
   const tx = state.x + Math.sin(camHeading) * back;
   const tz = state.z + Math.cos(camHeading) * back;
-  const mx = (tx + state.x) / 2, mz = (tz + state.z) / 2;
-  const ty = Math.max(state.y + up, groundAt(tx, tz) + 1.0, groundAt(mx, mz) + 1.2);
+  let ty = Math.max(state.y + up, groundAt(tx, tz) + 1.0);
+  // se till att siktlinjen mot figuren går fri från terrängen
+  const headY = state.y + 1.2;
+  for (const f of [0.25, 0.5, 0.75]) {
+    const gy = terrainH(tx + (state.x - tx) * f, tz + (state.z - tz) * f) + 0.6;
+    if (ty * (1 - f) + headY * f < gy) ty = (gy - headY * f) / (1 - f);
+  }
   camTarget.set(tx, ty, tz);
   if (snap) camPos.copy(camTarget); else camPos.lerp(camTarget, Math.min(1, dt * 6));
   camera.position.copy(camPos);
@@ -695,9 +704,11 @@ function updateWorld(force = false) {
 // ============================================================
 //  Huvudloop
 // ============================================================
+const post = createPost(renderer);
 function resize() {
   const { width, height } = canvas.getBoundingClientRect();
   renderer.setSize(width, height, false);
+  post.setSize(width, height, renderer.getPixelRatio());
   camera.aspect = width / Math.max(1, height);
   camera.updateProjectionMatrix();
 }
@@ -753,7 +764,7 @@ function frame(now) {
     }
     if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0 && hud.msg) hud.msg.hidden = true; }
   }
-  renderer.render(scene, camera);
+  post.render(scene, camera, now / 1000);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
