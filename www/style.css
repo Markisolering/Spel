@@ -28,19 +28,54 @@ body {
 }
 
 .topbar {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 4;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: calc(8px + var(--safe-top)) 16px 8px;
+  pointer-events: none;
 }
-.topbar h1 { font-size: 20px; margin: 0; letter-spacing: .5px; }
+.topbar > * { pointer-events: auto; }
+.hud { display: flex; flex-direction: column; text-shadow: 0 1px 3px rgba(0,0,0,.45); }
+.hud-dist { font-size: 28px; font-weight: 800; letter-spacing: .5px; }
+.hud-speed { font-size: 14px; opacity: .9; }
+.hud-msg {
+  position: absolute; left: 0; right: 0; top: 30%;
+  text-align: center; font-size: 30px; font-weight: 800;
+  text-shadow: 0 2px 6px rgba(0,0,0,.5); pointer-events: none;
+}
+.hint {
+  position: absolute; left: 16px; right: 16px; top: calc(90px + var(--safe-top));
+  text-align: center; font-size: 15px; padding: 10px 12px;
+  background: rgba(10, 30, 70, .45); border-radius: var(--radius);
+  pointer-events: none; transition: opacity 1s;
+}
+.hint.fade { opacity: 0; }
+.controls {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  display: flex; justify-content: space-between; align-items: flex-end;
+  padding: 0 16px calc(20px + var(--safe-bottom));
+  pointer-events: none;
+}
+.controls > * { pointer-events: auto; }
+.steer { display: flex; gap: 12px; }
+.ctl {
+  width: 72px; height: 72px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.55);
+  background: rgba(10, 30, 70, .35); color: #fff;
+  font: 700 24px system-ui, sans-serif;
+  touch-action: none; -webkit-user-select: none;
+}
+.ctl.down { background: rgba(255, 181, 71, .7); }
+.ctl-jump { width: 92px; height: 92px; font-size: 18px; }
+.ctl-jump:active { background: rgba(255, 181, 71, .7); }
 
 .icon-btn {
   position: relative;
   width: 44px; height: 44px;
   display: grid; place-items: center;
   border: 0; border-radius: 12px;
-  background: var(--surface); color: var(--text);
+  background: rgba(10, 30, 70, .45); color: var(--text);
 }
 .dot {
   position: absolute; top: 8px; right: 8px;
@@ -69,7 +104,7 @@ body {
 
 .banner {
   position: fixed; left: 16px; right: 16px;
-  bottom: calc(16px + var(--safe-bottom));
+  top: calc(72px + var(--safe-top));
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 10px 10px 10px 16px;
   background: var(--surface-2); border-radius: var(--radius);

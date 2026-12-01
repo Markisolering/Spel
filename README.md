@@ -1,8 +1,13 @@
 # Spel
 
-Ett mobilspel för Android, byggt steg för steg. Just nu finns bara **app-skalet**:
-en webbapp som går att installera, en Android-app (APK) och en knapp som uppdaterar
-appen till senaste versionen.
+Ett mobilspel för Android, byggt steg för steg. Du åker skateboard längs en kustväg
+med backar, stor blå himmel, moln och havet nedanför.
+
+**Styrning:** ◀ ▶ eller svep åt sidan för att svänga, tryck på skärmen eller *Hoppa* för att hoppa.
+På dator: piltangenter/A D och mellanslag.
+
+Spelet finns både som webbapp (som går att installera) och som Android-app (APK),
+och båda har en knapp som uppdaterar appen till senaste versionen.
 
 ## Så hänger det ihop
 
@@ -26,7 +31,8 @@ en gul ruta längst ned när en ny version finns.
 | Sökväg | Vad |
 | --- | --- |
 | `www/` | Själva appen (det som visas). Allt spelinnehåll hamnar här. |
-| `www/game.js` | **Spelet.** Just nu en platshållare som ritar ringar där du trycker. |
+| `www/game.js` | **Spelet** (3D med three.js). Överst finns `CFG` med fart, hopphöjd, svängning m.m. |
+| `www/vendor/three.min.js` | 3D-biblioteket three.js. Byggs om med `npm run vendor`. |
 | `www/app.js` | App-skalet: meny, versionsinfo och uppdateringslogik. |
 | `www/sw.js` | Service worker: offline-stöd och uppdateringar för webbappen. Lägg till nya filer i listan `ASSETS`. |
 | `scripts/stamp-version.mjs` | Ger varje bygge ett unikt byggnummer (commit-tiden). |

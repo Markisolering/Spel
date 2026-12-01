@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <title>Spel</title>
   <meta name="description" content="Mobilspel under utveckling">
-  <meta name="theme-color" content="#14161f">
+  <meta name="theme-color" content="#0d4fbf">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -17,7 +17,10 @@
 </head>
 <body>
   <header class="topbar">
-    <h1>Spel</h1>
+    <div class="hud">
+      <span id="hudDist" class="hud-dist">0 m</span>
+      <span id="hudSpeed" class="hud-speed">0 km/h</span>
+    </div>
     <button id="menuBtn" class="icon-btn" aria-label="Meny" aria-expanded="false" aria-controls="menu">
       <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
       <span id="menuDot" class="dot" hidden></span>
@@ -26,6 +29,15 @@
 
   <main id="stage">
     <canvas id="game"></canvas>
+    <div id="hudMsg" class="hud-msg" hidden></div>
+    <div id="hint" class="hint">Svep åt sidan eller håll ◀ ▶ för att svänga.<br>Tryck på skärmen för att hoppa.</div>
+    <div class="controls">
+      <div class="steer">
+        <button id="btnLeft" class="ctl" aria-label="Sväng vänster">◀</button>
+        <button id="btnRight" class="ctl" aria-label="Sväng höger">▶</button>
+      </div>
+      <button id="btnJump" class="ctl ctl-jump" aria-label="Hoppa">Hoppa</button>
+    </div>
   </main>
 
   <!-- Visas automatiskt när en ny version hittas -->
@@ -51,7 +63,7 @@
     <a id="apkLink" class="btn btn-ghost" hidden>Ladda ned Android-app (APK)</a>
   </section>
 
-  <script src="game.js"></script>
+  <script type="module" src="game.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

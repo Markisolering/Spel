@@ -1,6 +1,6 @@
 // Service worker: gör appen installerbar, fungerar offline och sköter uppdateringar.
 // Raden nedan skrivs om vid varje bygge (scripts/stamp-version.mjs).
-const BUILD_ID = '0.1.0-1796108779';
+const BUILD_ID = '0.2.0-1796108779';
 const CACHE = `spel-${BUILD_ID}`;
 
 // Alla filer som appen behöver. Lägg till nya filer här när spelet växer.
@@ -10,6 +10,7 @@ const ASSETS = [
   './style.css',
   './app.js',
   './game.js',
+  './vendor/three.min.js',
   './build.js',
   './manifest.webmanifest',
   './icons/icon.svg',

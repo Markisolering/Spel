@@ -1,17 +1,19 @@
 {
   "name": "spel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Mobilspel – webbapp (PWA) och Android-app med inbyggd uppdatering",
   "scripts": {
     "stamp": "node scripts/stamp-version.mjs",
     "serve": "npx --yes serve www -l 8080",
+    "vendor": "npx --yes esbuild@0.25.0 scripts/three-entry.js --bundle --format=esm --minify --outfile=www/vendor/three.min.js",
     "android:add": "npx cap add android",
     "android:sync": "npm run stamp && npx cap sync android"
   },
   "devDependencies": {
     "@capacitor/android": "^8.0.0",
     "@capacitor/cli": "^8.0.0",
-    "@capacitor/core": "^8.0.0"
+    "@capacitor/core": "^8.0.0",
+    "three": "^0.187.0"
   }
 }
