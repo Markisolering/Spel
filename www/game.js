@@ -1,18 +1,19 @@
-// Skejtspelet: åk längs en kustväg med backar, målad himmel, stad och hav.
+// Skejtspelet: åk genom ett slumpat kustlandskap där vägen delar sig mot staden,
+// krönet, stranden eller fortsätter längs kusten. Varje start blir olika.
 // Styrning: ◀ ▶ (eller svep / piltangenter) för att svänga,
 //           Hoppa (eller tryck på skärmen / mellanslag) för att hoppa.
 import * as THREE from './vendor/three.min.js';
-import { rng, toonRamp, detailTexture, roadTexture, wallTexture, tuftTexture } from './textures.js';
-import { outlineMaterial } from './outline.js';
+import { rng, makeCanvas, toonRamp, detailTexture, roadTexture, wallTexture, tuftTexture } from './textures.js';
+import { outlineMaterial, addOutline } from './outline.js';
 import { createSky } from './sky.js';
 import { createRider } from './rider.js';
 import { createPost } from './post.js';
+import { createWorld, HW, FLAT, STEP, LANES } from './world.js';
 
 // ============================================================
 //  Inställningar (lätta att skruva på)
 // ============================================================
 const CFG = {
-  roadHalfWidth: 3.5,      // vägens halva bredd (meter)
   cruiseSpeed: 14,         // farten skejtaren sparkar upp till själv
   maxSpeed: 40,
   gravity: 28,
@@ -21,51 +22,9 @@ const CFG = {
   slopeEffect: 22,         // hur mycket backar påverkar farten
 };
 
-// ============================================================
-//  Världen beskrivs av matematiska funktioner (samma i JS och i havets shader)
-// ============================================================
-// Framåt = minus z. Vägen slingrar sig i x och går upp och ned i y.
-const HW = CFG.roadHalfWidth;
-const FLAT = HW + 2.5;   // platt zon: väg + gräsremsa + räcke
-const RAIL = HW + 1.1;   // räcket på havssidan
-
-const roadX = (z) => 26 * Math.sin(z * 0.0045) + 10 * Math.sin(z * 0.013 + 1.3);
-const roadY = (z) => 24 + 10 * Math.sin(z * 0.0062) + 4 * Math.sin(z * 0.019 + 0.7);
-const roadSlopeX = (z) => roadX(z + 0.5) - roadX(z - 0.5);
-
-function terrainH(x, z) {
-  const d = x - roadX(z);
-  const ry = roadY(z) - 0.3;
-  if (Math.abs(d) <= FLAT) return ry;
-  const bumps = Math.sin(x * 0.045 + z * 0.01) * Math.cos(z * 0.037 - x * 0.012);
-  if (d < 0) {
-    const t = -d - FLAT;
-    const ramp = Math.min(1, t / 12);
-    return ry + 70 * (1 - Math.exp(-t / 70)) + bumps * 9 * ramp + Math.sin(z * 0.02) * 4 * ramp;
-  }
-  const t = (d - FLAT) * (1 + 0.35 * Math.sin(z * 0.006 + 2));
-  const ramp = Math.min(1, t / 12);
-  return ry - (ry + 14) * (1 - Math.exp(-t / 65)) + bumps * 3 * ramp;
-}
-
-// Samma terräng i GLSL, så att havet vet hur djupt det är (för grunt vatten och skum)
-const TERRAIN_GLSL = `
-  float roadX(float z) { return 26.0 * sin(z * 0.0045) + 10.0 * sin(z * 0.013 + 1.3); }
-  float roadY(float z) { return 24.0 + 10.0 * sin(z * 0.0062) + 4.0 * sin(z * 0.019 + 0.7); }
-  float terrainH(float x, float z) {
-    float d = x - roadX(z);
-    float ry = roadY(z) - 0.3;
-    if (abs(d) <= ${FLAT.toFixed(2)}) return ry;
-    float bumps = sin(x * 0.045 + z * 0.01) * cos(z * 0.037 - x * 0.012);
-    if (d < 0.0) {
-      float t = -d - ${FLAT.toFixed(2)};
-      float ramp = min(1.0, t / 12.0);
-      return ry + 70.0 * (1.0 - exp(-t / 70.0)) + bumps * 9.0 * ramp + sin(z * 0.02) * 4.0 * ramp;
-    }
-    float t = (d - ${FLAT.toFixed(2)}) * (1.0 + 0.35 * sin(z * 0.006 + 2.0));
-    float ramp = min(1.0, t / 12.0);
-    return ry - (ry + 14.0) * (1.0 - exp(-t / 65.0)) + bumps * 3.0 * ramp;
-  }`;
+// Ny slumpad värld vid varje start
+const SEED = (Math.random() * 0xffffffff) >>> 0;
+const world = createWorld(SEED);
 
 // ============================================================
 //  Grundläggande three.js-uppsättning
@@ -103,7 +62,7 @@ const seaMat = new THREE.ShaderMaterial({
   fog: false,
   uniforms: {
     time: { value: 0 },
-    sunDir: { value: SUN_OFFSET.clone().normalize() },
+    worldPh: { value: world.glslUniform },
     shallow: { value: new THREE.Color('#43c6d6') },
     mid: { value: new THREE.Color('#1f86d8') },
     deep: { value: new THREE.Color('#0d52b8') },
@@ -119,28 +78,24 @@ const seaMat = new THREE.ShaderMaterial({
     }`,
   fragmentShader: `
     uniform float time;
-    uniform vec3 sunDir, shallow, mid, deep, far, foam;
+    uniform vec3 shallow, mid, deep, far, foam;
     varying vec3 vW;
-    ${TERRAIN_GLSL}
+    ${world.glsl}
     float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     void main() {
-      float depth = -terrainH(vW.x, vW.z);
+      float depth = -baseH(vW.x, vW.z);
       float dist = length(vW.xz - cameraPosition.xz);
       vec3 c = mix(shallow, mid, smoothstep(0.5, 5.0, depth));
       c = mix(c, deep, smoothstep(5.0, 13.0, depth));
-      // vågränder
       float w = sin(vW.z * 0.09 + sin(vW.x * 0.03) * 3.0 + time * 0.6) * sin(vW.x * 0.05 - time * 0.4);
       c += smoothstep(0.6, 1.0, w) * 0.06 * (1.0 - smoothstep(200.0, 900.0, dist));
-      // skum mot stranden
       float edge = depth + 0.35 * sin(time * 1.4 + vW.x * 0.25 + vW.z * 0.17);
       float f = 1.0 - smoothstep(0.15, 0.7, edge);
       float line = 1.0 - smoothstep(0.0, 0.18, abs(depth - (1.6 + 0.6 * sin(time * 0.9 + vW.z * 0.05))));
       c = mix(c, foam, clamp(f + line * 0.6, 0.0, 1.0) * (1.0 - smoothstep(300.0, 1200.0, dist)));
-      // glitter i solen
       vec2 cell = floor(vW.xz * 0.7 + vec2(time * 0.7, time * 0.3));
       float s = step(0.992, hash(cell)) * (1.0 - smoothstep(60.0, 500.0, dist));
       c = mix(c, vec3(1.0), s * 0.9);
-      // dis mot horisonten
       c = mix(c, far, smoothstep(700.0, 5000.0, dist));
       gl_FragColor = vec4(c, 1.0);
       #include <colorspace_fragment>
@@ -151,181 +106,246 @@ sea.frustumCulled = false;
 scene.add(sea);
 
 // ============================================================
-//  Terräng: ett detaljerat rutnät nära och ett grövre långt bort
+//  Terräng: ett detaljerat rutnät nära och ett grövre långt bort.
+//  Landskapet formas efter vägarna (skärningar och vallar).
 // ============================================================
-const detail = detailTexture();
-const terrainMat = toon('#ffffff', { vertexColors: true, map: detail });
-
+const terrainMat = toon('#ffffff', { vertexColors: true, map: detailTexture() });
 const PAL = {
   sand: new THREE.Color('#f3e2b0'), wetSand: new THREE.Color('#d9c48e'),
   grassLight: new THREE.Color('#b4d457'), grass: new THREE.Color('#86b943'), grassDark: new THREE.Color('#4f8a2e'),
   dry: new THREE.Color('#c9cf6a'), verge: new THREE.Color('#a9c955'), town: new THREE.Color('#6d9c40'), yard: new THREE.Color('#ddd3a8'),
 };
-const tmp = new THREE.Color();
+const tmpC = new THREE.Color();
 
-function terrainColor(x, z, h) {
-  const d = x - roadX(z);
-  if (h < 0.2) return tmp.copy(PAL.wetSand);
-  if (h < 2.0) return tmp.copy(PAL.sand);
-  if (Math.abs(d) < FLAT + 1.5) return tmp.copy(PAL.verge);
-  // två skalor av fläckar: stora ljusa/mörka partier och små variationer
+function terrainColor(x, z, h, d, u) {
+  if (h < 0.2) return tmpC.copy(PAL.wetSand);
+  if (h < 1.9 || u < 28) return tmpC.copy(PAL.sand);
+  if (d < FLAT + 1.5) return tmpC.copy(PAL.verge);
   const n1 = 0.5 + 0.5 * Math.sin(x * 0.021 + Math.cos(z * 0.017) * 2.0) * Math.cos(z * 0.019 - x * 0.011);
   const n2 = 0.5 + 0.5 * Math.sin(x * 0.13 + Math.cos(z * 0.11) * 2.5) * Math.cos(z * 0.09 + x * 0.05);
-  tmp.copy(PAL.grassLight).lerp(PAL.grass, n1).lerp(PAL.grassDark, Math.max(0, n2 - 0.45) * 0.9);
-  if (n1 < 0.25) tmp.lerp(PAL.dry, (0.25 - n1) * 2.5);
-  if (d > 0) {
-    // stadsdelen: mörkare gräs med ljusa gårdar
-    tmp.lerp(PAL.town, 0.5);
-    if (Math.sin(x * 0.31) * Math.sin(z * 0.29) > 0.55) tmp.lerp(PAL.yard, 0.6);
-  } else {
-    tmp.lerp(PAL.grass, Math.min(1, -d / 120) * 0.5);
+  tmpC.copy(PAL.grassLight).lerp(PAL.grass, n1).lerp(PAL.grassDark, Math.max(0, n2 - 0.45) * 0.9);
+  if (n1 < 0.25) tmpC.lerp(PAL.dry, (0.25 - n1) * 2.5);
+  if (u > 28 && u < 175) {
+    tmpC.lerp(PAL.town, 0.45);
+    if (Math.sin(x * 0.31) * Math.sin(z * 0.29) > 0.55) tmpC.lerp(PAL.yard, 0.6);
   }
-  return tmp;
+  return tmpC;
 }
 
-function makeTerrain(size, segs, lower) {
+function makeTerrain(size, segs, far) {
   const geo = new THREE.PlaneGeometry(size, size, segs, segs).rotateX(-Math.PI / 2);
-  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3));
+  const n = geo.attributes.position.count;
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
   const mesh = new THREE.Mesh(geo, terrainMat);
   mesh.frustumCulled = false;
-  mesh.userData = { base: geo.attributes.position.array.slice(), cell: size / segs, lower, center: null };
+  mesh.userData = { size, segs, cell: size / segs, far, center: null, dist: new Float32Array(n), ry: new Float32Array(n) };
   scene.add(mesh);
   return mesh;
 }
-const nearTerrain = makeTerrain(640, 160, 0);
-const farTerrain = makeTerrain(3000, 150, 1.6);
+const nearTerrain = makeTerrain(640, 160, false);
+const farTerrain = makeTerrain(3000, 150, true);
 nearTerrain.receiveShadow = true;
 
 function rebuildTerrain(mesh, cx, cz) {
-  const geo = mesh.geometry;
-  const base = mesh.userData.base;
+  const U = mesh.userData, geo = mesh.geometry;
+  const { size, segs, cell, far, dist, ry } = U;
+  const n1 = segs + 1, x0 = cx - size / 2, z0 = cz - size / 2;
+  dist.fill(1e9);
+  // stämpla in vägarna: avstånd till närmaste vägpunkt och vägens höjd
+  const R = FLAT + 28 + (far ? 24 : 4), rr = Math.ceil(R / cell);
+  const every = far ? 5 : 2;
+  for (const p of world.pieces) {
+    if (p.zEnd > z0 + size + R || p.zStart < z0 - R) continue;
+    for (let i = 0; i < p.N; i += every) {
+      const px = p.X[i], pz = p.zStart - i * STEP;
+      if (px < x0 - R || px > x0 + size + R || pz < z0 - R || pz > z0 + size + R) continue;
+      const ic = Math.round((px - x0) / cell), jc = Math.round((pz - z0) / cell);
+      for (let j = Math.max(0, jc - rr); j <= Math.min(segs, jc + rr); j++) {
+        const vz = z0 + j * cell - pz;
+        for (let k = Math.max(0, ic - rr); k <= Math.min(segs, ic + rr); k++) {
+          const vx = x0 + k * cell - px;
+          const d = Math.sqrt(vx * vx + vz * vz);
+          const idx = j * n1 + k;
+          if (d < dist[idx]) { dist[idx] = d; ry[idx] = p.Y[i]; }
+        }
+      }
+    }
+  }
   const pos = geo.attributes.position.array, col = geo.attributes.color.array, uv = geo.attributes.uv.array;
-  for (let i = 0, j = 0; i < pos.length; i += 3, j += 2) {
-    const x = base[i] + cx, z = base[i + 2] + cz;
-    let h = terrainH(x, z);
-    // rutnätet ligger snett mot vägen: håll punkter nära vägen under vägytan,
-    // annars kan sluttningens trianglar sticka upp över vägkanten
-    if (Math.abs(x - roadX(z)) < FLAT + mesh.userData.cell * 1.6) h = Math.min(h, roadY(z) - 0.3);
-    pos[i] = x; pos[i + 1] = h - mesh.userData.lower; pos[i + 2] = z;
-    uv[j] = x / 7; uv[j + 1] = z / 7;
-    const c = terrainColor(x, z, h);
-    col[i] = c.r; col[i + 1] = c.g; col[i + 2] = c.b;
+  for (let j = 0, idx = 0; j <= segs; j++) {
+    const z = z0 + j * cell;
+    for (let k = 0; k <= segs; k++, idx++) {
+      const x = x0 + k * cell;
+      const b = world.baseH(x, z);
+      const d = dist[idx];
+      let h = d < 1e8 ? world.shapeH(b, d, ry[idx]) : b;
+      // rutnätet ligger snett mot vägen: håll punkter nära vägen under vägytan
+      if (d < FLAT + cell * 1.6) h = Math.min(h, ry[idx] - 0.3);
+      if (far) h = (d < 45 ? Math.min(h, ry[idx] - 2) : h) - 1.6;
+      pos[idx * 3] = x; pos[idx * 3 + 1] = h; pos[idx * 3 + 2] = z;
+      uv[idx * 2] = x / 7; uv[idx * 2 + 1] = z / 7;
+      const c = terrainColor(x, z, h + (far ? 1.6 : 0), d, world.uAt(x, z));
+      col[idx * 3] = c.r; col[idx * 3 + 1] = c.g; col[idx * 3 + 2] = c.b;
+    }
   }
   geo.attributes.position.needsUpdate = true;
   geo.attributes.color.needsUpdate = true;
   geo.attributes.uv.needsUpdate = true;
   geo.computeVertexNormals();
+  U.center = { x: cx, z: cz };
 }
 
-function updateTerrain(mesh, aheadOffset, threshold) {
+let farDirty = false, farTimer = 0;
+function updateTerrain(mesh, aheadOffset, threshold, force) {
   const cell = mesh.userData.cell;
   const cx = Math.round(state.x / cell) * cell;
   const cz = Math.round((state.z - aheadOffset) / cell) * cell;
   const c = mesh.userData.center;
-  if (!c || Math.hypot(cx - c.x, cz - c.z) > threshold) {
-    rebuildTerrain(mesh, cx, cz);
-    mesh.userData.center = { x: cx, z: cz };
-  }
+  if (force || !c || Math.hypot(cx - c.x, cz - c.z) > threshold) rebuildTerrain(mesh, cx, cz);
 }
 
 // ============================================================
-//  Vägen: betong med kantsten, byggs om framför spelaren
+//  Vägar: ett mesh per vägbit, med kantsten och betongtextur
 // ============================================================
-const ROAD_STEP = 2, ROAD_BEHIND = 40, ROAD_AHEAD = 720;
-const ROAD_N = Math.ceil((ROAD_BEHIND + ROAD_AHEAD) / ROAD_STEP) + 1;
-// [sidled, höjd, färg]
+const roadTex = roadTexture();
+const roadMats = [0, 1, 2].map((i) => toon('#ffffff', { vertexColors: true, map: roadTex, polygonOffset: true, polygonOffsetFactor: -1 - i, polygonOffsetUnits: -2 - i * 2 }));
 const ROAD_PROFILE = [
-  [-HW - 0.55, 0.22, '#f1eee6'], [-HW, 0.22, '#e6e2d8'], [-HW, 0.02, '#ffffff'],
-  [HW, 0.02, '#ffffff'], [HW, 0.12, '#e6e2d8'], [HW + 0.35, 0.12, '#f1eee6'],
+  [-HW - 0.55, 0.22, '#f1eee6', 'L'], [-HW, 0.22, '#e6e2d8', 'L'], [-HW, 0.02, '#ffffff', ''],
+  [HW, 0.02, '#ffffff', ''], [HW, 0.12, '#e6e2d8', 'R'], [HW + 0.35, 0.12, '#f1eee6', 'R'],
 ];
-const roadGeo = new THREE.BufferGeometry();
-{
-  const P = ROAD_PROFILE.length;
-  roadGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ROAD_N * P * 3), 3));
-  roadGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(ROAD_N * P * 2), 2));
-  const col = new Float32Array(ROAD_N * P * 3), idx = [];
-  for (let r = 0; r < ROAD_N; r++) for (let p = 0; p < P; p++) {
-    const c = new THREE.Color(ROAD_PROFILE[p][2]);
-    col.set([c.r, c.g, c.b], (r * P + p) * 3);
-    if (r < ROAD_N - 1 && p < P - 1) {
-      const a = r * P + p, b = a + 1, c2 = a + P, d2 = c2 + 1;
-      idx.push(a, b, c2, b, d2, c2);
-    }
-  }
-  roadGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  roadGeo.setIndex(idx);
-}
-const road = new THREE.Mesh(roadGeo, toon('#ffffff', { vertexColors: true, map: roadTexture() }));
-road.receiveShadow = true;
-road.frustumCulled = false;
-scene.add(road);
+const PROFILE_COLORS = ROAD_PROFILE.map((p) => new THREE.Color(p[2]));
 
-function rebuildRoad(pz) {
-  const startZ = Math.ceil((pz + ROAD_BEHIND) / ROAD_STEP) * ROAD_STEP;
-  const pos = roadGeo.attributes.position.array, uv = roadGeo.attributes.uv.array;
-  const P = ROAD_PROFILE.length;
-  for (let r = 0; r < ROAD_N; r++) {
-    const z = startZ - r * ROAD_STEP;
-    const cx = roadX(z), cy = roadY(z);
-    const sx = roadSlopeX(z), len = Math.hypot(sx, 1);
-    const nx = 1 / len, nz = sx / len;
-    for (let p = 0; p < P; p++) {
-      const o = ROAD_PROFILE[p][0];
-      pos.set([cx + nx * o, cy + ROAD_PROFILE[p][1], z + nz * o], (r * P + p) * 3);
-      uv.set([(o + HW) / (HW * 2), -z / 14], (r * P + p) * 2);
+function buildRoadMesh(p) {
+  const P = ROAD_PROFILE.length, N = p.N;
+  const pos = new Float32Array(N * P * 3), uv = new Float32Array(N * P * 2), col = new Float32Array(N * P * 3), idx = [];
+  for (let r = 0; r < N; r++) {
+    const z = p.zStart - r * STEP, sx = p.SX[r], len = Math.hypot(1, sx);
+    const nx = 1 / len, nz = -sx / len;
+    for (let k = 0; k < P; k++) {
+      const [o, hgt, , side] = ROAD_PROFILE[k];
+      const curbOn = side === 'L' ? p.curbL[r] : side === 'R' ? p.curbR[r] : 1;
+      const vI = r * P + k;
+      pos[vI * 3] = p.X[r] + nx * o; pos[vI * 3 + 1] = p.Y[r] + (curbOn ? hgt : 0.02); pos[vI * 3 + 2] = z + nz * o;
+      uv[vI * 2] = (o + HW) / (HW * 2); uv[vI * 2 + 1] = -z / 14;
+      const c = curbOn ? PROFILE_COLORS[k] : PROFILE_COLORS[2];
+      col[vI * 3] = c.r; col[vI * 3 + 1] = c.g; col[vI * 3 + 2] = c.b;
+      if (r < N - 1 && k < P - 1) { const a = vI, b = vI + 1, c2 = vI + P, d2 = c2 + 1; idx.push(a, b, c2, b, d2, c2); }
     }
   }
-  roadGeo.attributes.position.needsUpdate = true;
-  roadGeo.attributes.uv.needsUpdate = true;
-  roadGeo.computeVertexNormals();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, roadMats[p.sibIndex % 3]);
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  p.mesh = mesh;
+  p.onDispose = disposePiece;
+}
+
+// Vägvisare vid en delning
+const LANE_COLORS = { beach: '#d9a441', town: '#c8553a', coast: '#2f78c4', ridge: '#4f8a2e' };
+const signPostMat = toon('#56636f');
+function makeSign(leaf, kids) {
+  const g = new THREE.Group();
+  const z = leaf.zEnd + 18, s = leaf.sample(z, {});
+  const len = Math.hypot(1, s.sx), o = HW + 2.2;
+  g.position.set(s.x + o / len, s.y, z - (o * s.sx) / len);
+  g.rotation.y = s.heading;
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 4.4, 0.18), signPostMat);
+  post.position.y = 2.2;
+  addOutline(post, 0.02, 'normal');
+  g.add(post);
+  const sorted = [...kids].sort((a, b) => b.uTo - a.uTo); // inåt land (vänster) först
+  sorted.forEach((k, i) => {
+    const arrow = k.uTo > leaf.uTo ? '←' : k.uTo < leaf.uTo ? '→' : '↑';
+    const text = arrow === '→' ? `${LANES[k.laneTo].label} →` : `${arrow} ${LANES[k.laneTo].label}`;
+    const c = makeCanvas(512, 128), x = c.getContext('2d');
+    x.fillStyle = LANE_COLORS[k.laneTo]; x.fillRect(0, 0, 512, 128);
+    x.strokeStyle = '#f4efe2'; x.lineWidth = 10; x.strokeRect(8, 8, 496, 112);
+    x.fillStyle = '#ffffff'; x.font = 'bold 66px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(text, 256, 68);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const board = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.8, 0.1), [signPostMat, signPostMat, signPostMat, signPostMat,
+      new THREE.MeshBasicMaterial({ map: tex }), signPostMat]);
+    board.position.set(arrow === '→' ? 0.7 : arrow === '←' ? -0.7 : 0, 4.0 - i * 0.95, 0);
+    addOutline(board, 0.02, 'center');
+    g.add(board);
+  });
+  scene.add(g);
+  leaf.sign = g;
 }
 
 // ============================================================
-//  Saker längs vägen. Ritas med "instancing": en ritning per sorts sak,
-//  vilket gör att tusentals hus, träd och grästuvor går snabbt även på mobil.
+//  Saker i världen ritas med "instancing": en ritning per sorts sak.
+//  Varje vägavsnitt (30 m) och varje markruta (64 m) får egna platser (slots).
 // ============================================================
-const SEG = 30, MAXSEG = 32;
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+const WHITE = new THREE.Color('#ffffff');
 
 class Pool {
-  constructor(geo, mat, perSeg, { outline = 0, mode = 'normal', shadow = false } = {}) {
-    this.per = perSeg;
-    const cap = perSeg * MAXSEG;
+  constructor(geo, mat, perSlot, maxSlots, { outline = 0, mode = 'normal', shadow = false } = {}) {
+    this.per = perSlot; this.max = maxSlots;
+    this.used = new Uint8Array(maxSlots);
+    const cap = perSlot * maxSlots;
     this.mesh = new THREE.InstancedMesh(geo, mat, cap);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = shadow;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < cap; i++) { this.mesh.setMatrixAt(i, ZERO); this.mesh.setColorAt(i, WHITE); }
+    this.mesh.count = 0;
     scene.add(this.mesh);
     if (outline) {
       this.outline = new THREE.InstancedMesh(geo, outlineMaterial(outline, '#1d2a3a', mode), cap);
       this.outline.instanceMatrix = this.mesh.instanceMatrix;
       this.outline.frustumCulled = false;
+      this.outline.count = 0;
       scene.add(this.outline);
     }
   }
-  begin(k) { this.slot = ((k % MAXSEG) + MAXSEG) % MAXSEG; this.n = 0; }
+  alloc() {
+    for (let s = 0; s < this.max; s++) if (!this.used[s]) { this.used[s] = 1; this.recount(); return s; }
+    return -1;
+  }
+  free(s) {
+    if (s < 0) return;
+    this.used[s] = 0;
+    for (let n = 0; n < this.per; n++) this.mesh.setMatrixAt(s * this.per + n, ZERO);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.recount();
+  }
+  recount() {
+    let top = -1;
+    for (let s = this.max - 1; s >= 0; s--) if (this.used[s]) { top = s; break; }
+    this.mesh.count = (top + 1) * this.per;
+    if (this.outline) this.outline.count = this.mesh.count;
+  }
+  begin(s) { this.slot = s; this.n = 0; }
   add(m, color) {
-    if (this.n >= this.per) return;
+    if (this.slot < 0 || this.n >= this.per) return;
     const i = this.slot * this.per + this.n++;
     this.mesh.setMatrixAt(i, m);
     this.mesh.setColorAt(i, color || WHITE);
   }
   end() {
+    if (this.slot < 0) return;
     for (let n = this.n; n < this.per; n++) this.mesh.setMatrixAt(this.slot * this.per + n, ZERO);
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
-  clear(k) { this.begin(k); this.end(); }
 }
-const WHITE = new THREE.Color('#ffffff');
 
 // geometrier
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const roofGeo = new THREE.ConeGeometry(0.75, 1, 4, 1).rotateY(Math.PI / 4);
-// Trädkronor: bucklig klump (förskjutna hörn) med mjuka normaler
+const umbrellaGeo = new THREE.ConeGeometry(1, 0.5, 10, 1, true);
+const poleGeo = new THREE.CylinderGeometry(1, 1, 1, 6);
+const trunkGeo = new THREE.CylinderGeometry(0.6, 1, 1, 7);
 const crownGeo = (() => {
-  const g = new THREE.IcosahedronGeometry(1, 2);
+  const g = new THREE.IcosahedronGeometry(1, 1);
   const p = g.attributes.position, n = g.attributes.normal;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -335,7 +355,6 @@ const crownGeo = (() => {
   }
   return g;
 })();
-const trunkGeo = new THREE.CylinderGeometry(0.6, 1, 1, 7);
 const tuftGeo = (() => {
   const a = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   const b = a.clone().rotateY(Math.PI / 2);
@@ -344,141 +363,270 @@ const tuftGeo = (() => {
   g.setAttribute('position', new THREE.BufferAttribute(cat('position'), 3));
   g.setAttribute('uv', new THREE.BufferAttribute(cat('uv'), 2));
   const nrm = new Float32Array(cat('position').length);
-  for (let i = 1; i < nrm.length; i += 3) nrm[i] = 1; // ljus uppifrån
+  for (let i = 1; i < nrm.length; i += 3) nrm[i] = 1;
   g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-  const ia = a.index.array, idx = [...ia, ...Array.from(ia, (v) => v + 4)];
-  g.setIndex(idx);
+  g.setIndex([...a.index.array, ...Array.from(a.index.array, (v) => v + 4)]);
   return g;
 })();
 
-const pools = {
-  wall: new Pool(boxGeo, toon('#ffffff', { map: wallTexture() }), 40, { outline: 0.035, mode: 'center' }),
-  roof: new Pool(roofGeo, toon('#ffffff'), 40, { outline: 0.035, mode: 'center' }),
-  trunk: new Pool(trunkGeo, toon('#6e4b2e'), 6, { outline: 0.03, shadow: true }),
-  crown: new Pool(crownGeo, toon('#ffffff'), 56, { outline: 0.025, shadow: true }),
-  pole: new Pool(boxGeo, toon('#56636f'), 2, { outline: 0.02, mode: 'center', shadow: true }),
-  lampHead: new Pool(boxGeo, toon('#3a444e'), 1, { outline: 0.02, mode: 'center' }),
-  railPost: new Pool(boxGeo, toon('#efece4'), 13, { outline: 0.015, mode: 'center' }),
-  rail: new Pool(boxGeo, toon('#efece4'), 26, { outline: 0.015, mode: 'center' }),
-  hull: new Pool(boxGeo, toon('#ffffff'), 3, { outline: 0.03, mode: 'center' }),
-  tuft: new Pool(tuftGeo, toon('#ffffff', { map: tuftTexture(), alphaTest: 0.5, side: THREE.DoubleSide }), 110),
+const MAT = {
+  wall: toon('#ffffff', { map: wallTexture() }), roof: toon('#ffffff'), trunk: toon('#6e4b2e'), crown: toon('#ffffff'),
+  pole: toon('#56636f'), lamp: toon('#3a444e'), rail: toon('#efece4'), hull: toon('#ffffff'),
+  tuft: toon('#ffffff', { map: tuftTexture(), alphaTest: 0.5, side: THREE.DoubleSide }),
+  umbrella: toon('#ffffff', { side: THREE.DoubleSide }), umbPole: toon('#f2f0ea'),
 };
+const CH = 200, TL = 170; // max antal vägavsnitt och markrutor samtidigt
+const pools = {
+  // längs vägen
+  pole: new Pool(boxGeo, MAT.pole, 2, CH, { outline: 0.02, mode: 'center', shadow: true }),
+  lampHead: new Pool(boxGeo, MAT.lamp, 1, CH, { outline: 0.02, mode: 'center' }),
+  railPost: new Pool(boxGeo, MAT.rail, 16, CH, { outline: 0.015, mode: 'center' }),
+  rail: new Pool(boxGeo, MAT.rail, 30, CH, { outline: 0.015, mode: 'center' }),
+  tuft: new Pool(tuftGeo, MAT.tuft, 26, CH),
+  cWall: new Pool(boxGeo, MAT.wall, 6, CH, { outline: 0.035, mode: 'center' }),
+  cRoof: new Pool(roofGeo, MAT.roof, 6, CH, { outline: 0.035, mode: 'center' }),
+  cTrunk: new Pool(trunkGeo, MAT.trunk, 2, CH, { outline: 0.03, shadow: true }),
+  cCrown: new Pool(crownGeo, MAT.crown, 18, CH, { outline: 0.025, shadow: true }),
+  umbrella: new Pool(umbrellaGeo, MAT.umbrella, 3, CH, { outline: 0.02 }),
+  umbPole: new Pool(poleGeo, MAT.umbPole, 3, CH),
+  // i markrutorna
+  tWall: new Pool(boxGeo, MAT.wall, 14, TL, { outline: 0.035, mode: 'center' }),
+  tRoof: new Pool(roofGeo, MAT.roof, 14, TL, { outline: 0.035, mode: 'center' }),
+  tTrunk: new Pool(trunkGeo, MAT.trunk, 3, TL, { outline: 0.03 }),
+  tCrown: new Pool(crownGeo, MAT.crown, 27, TL, { outline: 0.025 }),
+  hull: new Pool(boxGeo, MAT.hull, 1, TL, { outline: 0.03, mode: 'center' }),
+};
+const CHUNK_POOLS = ['pole', 'lampHead', 'railPost', 'rail', 'tuft', 'cWall', 'cRoof', 'cTrunk', 'cCrown', 'umbrella', 'umbPole'];
+const TILE_POOLS = ['tWall', 'tRoof', 'tTrunk', 'tCrown', 'hull'];
 
-const WALLS = ['#f6f3ea', '#efe4cf', '#dde5ea', '#f5e2c7', '#d9cdb8', '#f3f0f5'].map((c) => new THREE.Color(c));
-const ROOFS = ['#2b8f8c', '#35a7a2', '#2f7fa8', '#d96a2b', '#c4532f', '#e8e2d5'].map((c) => new THREE.Color(c));
-const LEAVES = ['#3d7728', '#548f30', '#6fab3a', '#8ec64a', '#a7d258'].map((c) => new THREE.Color(c));
-const TUFTS = ['#ffffff', '#e8f0d8', '#f5f0c8', '#d8e8c0'].map((c) => new THREE.Color(c));
+const COLORS = (list) => list.map((c) => new THREE.Color(c));
+const WALLS = COLORS(['#f6f3ea', '#efe4cf', '#dde5ea', '#f5e2c7', '#d9cdb8', '#f3f0f5']);
+const ROOFS = COLORS(['#2b8f8c', '#35a7a2', '#2f7fa8', '#d96a2b', '#c4532f', '#e8e2d5']);
+const LEAVES = COLORS(['#3d7728', '#548f30', '#6fab3a', '#8ec64a', '#a7d258']);
+const TUFTS = COLORS(['#ffffff', '#e8f0d8', '#f5f0c8', '#d8e8c0']);
+const UMBRELLAS = COLORS(['#e5533d', '#f2b632', '#3f8fd8', '#ffffff', '#45b58f']);
 
-const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), s3 = new THREE.Vector3();
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), eu = new THREE.Euler(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3();
 function mat(x, y, z, sx, sy, sz, ry = 0, rx = 0, rz = 0) {
-  e.set(rx, ry, rz, 'YXZ');
-  q.setFromEuler(e);
-  return m4.compose(v.set(x, y, z), q, s3.set(sx, sy, sz));
+  eu.set(rx, ry, rz, 'YXZ');
+  q.setFromEuler(eu);
+  return m4.compose(v3.set(x, y, z), q, s3.set(sx, sy, sz));
 }
 
-function buildSegment(k) {
-  const r = rng(k * 9973 + 17);
-  for (const p of Object.values(pools)) p.begin(k);
-  const z0 = -k * SEG;
-
-  // Lyktstolpe på vänster sida, med arm ut över vägen (som i bild 1)
-  {
-    const z = z0, y = roadY(z), x = roadX(z) - HW - 0.9;
-    pools.pole.add(mat(x, y + 3.6, z, 0.16, 7.2, 0.16, 0, 0, -0.04));
-    pools.pole.add(mat(x + 0.75, y + 7.45, z, 0.12, 0.12, 1.9, Math.PI / 2, -0.5, 0));
-    pools.lampHead.add(mat(x + 1.6, y + 7.9, z, 0.7, 0.14, 0.38, 0, 0, -0.25));
+function addTree(trunkPool, crownPool, x, z, sc, r) {
+  const y = world.terrainH(x, z);
+  const lean = (r() - 0.5) * 0.3;
+  trunkPool.add(mat(x, y + 1.6 * sc, z, 0.28 * sc, 3.4 * sc, 0.28 * sc, 0, 0, lean));
+  const top = y + 3.6 * sc;
+  for (let i = 0; i < 9; i++) {
+    const layer = i < 4 ? 0 : i < 7 ? 1 : 2;
+    const a = r() * Math.PI * 2, rad = [2.0, 1.3, 0.5][layer] * (0.7 + r() * 0.5) * sc;
+    const s = [1.5, 1.4, 1.3][layer] * (0.8 + r() * 0.4) * sc;
+    const col = LEAVES[Math.min(4, layer * 2 + Math.floor(r() * 2))];
+    crownPool.add(mat(x + Math.cos(a) * rad - lean * 3 * sc, top + (layer * 0.9 + r() * 0.4) * sc, z + Math.sin(a) * rad, s * 1.2, s * 0.8, s * 1.1, r() * 3), col);
   }
+}
 
-  // Räcke på havssidan
-  for (let i = 0; i <= 12; i++) {
-    const z = z0 - i * 2.5;
-    const sx = roadSlopeX(z), len = Math.hypot(sx, 1);
-    const x = roadX(z) + RAIL / len, zz = z + (sx / len) * RAIL;
-    const y = roadY(z);
-    pools.railPost.add(mat(x, y + 0.5, zz, 0.09, 1.0, 0.09));
-    if (i < 12) {
-      const z2 = z - 2.5, x2 = roadX(z2) + RAIL / Math.hypot(roadSlopeX(z2), 1), y2 = roadY(z2);
-      const mx = (x + x2) / 2, my = (y + y2) / 2, mz = (zz + z2) / 2;
-      const ry = Math.atan2(x - x2, zz - z2 + 1e-6);
-      const seg = Math.hypot(x2 - x, z2 - zz);
-      const pitch = Math.atan2(y2 - y, seg);
-      pools.rail.add(mat(mx, my + 0.95, mz, 0.07, 0.07, seg, ry, pitch));
-      pools.rail.add(mat(mx, my + 0.55, mz, 0.05, 0.05, seg, ry, pitch));
-    }
+// fri plats från vägar? (den egna vägen räknas inte om "self" anges)
+function clearOfRoads(x, z, need, self) {
+  const n = world.nearestRoad(x, z, need + 4);
+  if (!n.piece || n.d > need) return true;
+  if (!self || n.piece !== self) return false;
+  // närmast den egna vägen – kolla att ingen annan väg är för nära
+  for (const p of world.pieces) {
+    if (p === self || p.zEnd > z + need || p.zStart < z - need) continue;
+    if (Math.abs(p.lateral(x, z)) < need) return false;
   }
+  return true;
+}
 
-  // Träd: några stora vid vägkanten och fler uppe på kullen
-  const tree = (x, z, sc) => {
-    const y = terrainH(x, z);
-    const lean = (r() - 0.5) * 0.3;
-    pools.trunk.add(mat(x, y + 1.6 * sc, z, 0.28 * sc, 3.4 * sc, 0.28 * sc, 0, 0, lean));
-    const top = y + 3.6 * sc;
-    // bred krona i lager: mörka klumpar nedtill, ljusa upptill
-    for (let i = 0; i < 9; i++) {
-      const layer = i < 4 ? 0 : i < 7 ? 1 : 2;
-      const a = r() * Math.PI * 2, rad = [2.0, 1.3, 0.5][layer] * (0.7 + r() * 0.5) * sc;
-      const s = [1.5, 1.4, 1.3][layer] * (0.8 + r() * 0.4) * sc;
-      const col = LEAVES[Math.min(4, layer * 2 + Math.floor(r() * 2))];
-      pools.crown.add(mat(x + Math.cos(a) * rad - lean * 3 * sc, top + (layer * 0.9 + r() * 0.4) * sc, z + Math.sin(a) * rad, s * 1.2, s * 0.8, s * 1.1, r() * 3), col);
-    }
+// ---------- Vägavsnitt (30 m av en vägbit) ----------
+const CHUNK = 15; // vägpunkter per avsnitt
+const chunks = new Map();
+
+function buildChunk(p, c) {
+  const r = rng(SEED ^ (p.id * 7919) ^ (c * 104729));
+  const slots = {};
+  for (const name of CHUNK_POOLS) { slots[name] = pools[name].alloc(); pools[name].begin(slots[name]); }
+  const i0 = c * CHUNK, i1 = Math.min(p.N - 1, i0 + CHUNK);
+  const at = (i, o) => {
+    const len = Math.hypot(1, p.SX[i]);
+    return { x: p.X[i] + o / len, z: p.zStart - i * STEP - (o * p.SX[i]) / len, y: p.Y[i], h: Math.atan(p.SX[i]) };
   };
-  if (r() < 0.6) { const z = z0 - r() * SEG; tree(roadX(z) - FLAT - 1.5 - r() * 3, z, 1.1 + r() * 0.4); }
-  for (let i = 0; i < 4; i++) {
-    const z = z0 - r() * SEG;
-    tree(roadX(z) - FLAT - 8 - r() * 110, z, 0.9 + r() * 0.6);
-  }
-  if (r() < 0.3) { const z = z0 - r() * SEG; tree(roadX(z) + FLAT + 3 + r() * 8, z, 0.8 + r() * 0.3); }
+  const nearFork = p.parent && p.parent.children.length > 1 && i0 * STEP < 70;
+  const u = p.uAtS(i0 * STEP);
+  const laneNow = Math.abs(u - LANES.town.u) < 12 ? 'town' : Math.abs(u - LANES.ridge.u) < 25 ? 'ridge' : u < 30 ? 'beach' : 'coast';
 
-  // Stad på sluttningen ned mot havet
-  for (let i = 0; i < 40; i++) {
-    const z = z0 - r() * SEG;
-    const d = FLAT + 6 + Math.pow(r(), 0.8) * 200;
-    const x = roadX(z) + d;
-    const h = terrainH(x, z);
-    if (h < 1.8 || h > roadY(z) - 3.5) continue;
-    const w = 4 + r() * 5, dep = 4 + r() * 5, ht = 3.5 + r() * (r() < 0.15 ? 12 : 5);
-    const ry = (r() - 0.5) * 0.5 + Math.round(r()) * Math.PI / 2;
-    const sink = 3;
-    pools.wall.add(mat(x, h - sink + (ht + sink) / 2, z, w, ht + sink, dep, ry), WALLS[Math.floor(r() * WALLS.length)]);
-    if (ht < 12 || r() < 0.3) {
-      const rh = 1.4 + r() * 2;
-      pools.roof.add(mat(x, h + ht + rh / 2, z, w * 1.2, rh, dep * 1.2, ry), ROOFS[Math.floor(r() * ROOFS.length)]);
+  // lyktstolpe på vänster sida med arm ut över vägen
+  if (p.curbL[i0] && !nearFork && laneNow !== 'beach') {
+    const a = at(i0, -HW - 0.9);
+    pools.pole.add(mat(a.x, a.y + 3.6, a.z, 0.16, 7.2, 0.16, a.h, 0, -0.04));
+    const b = at(i0, -HW - 0.15);
+    pools.pole.add(mat(b.x, a.y + 7.45, b.z, 0.12, 0.12, 1.9, Math.PI / 2 + a.h, -0.5, 0));
+    const hd = at(i0, -HW + 0.7);
+    pools.lampHead.add(mat(hd.x, a.y + 7.9, hd.z, 0.7, 0.14, 0.38, a.h, 0, 0));
+  }
+
+  // räcke på havssidan där det sluttar brant
+  const pr = at(i0, HW + 15);
+  if (laneNow !== 'beach' && world.baseH(pr.x, pr.z) < p.Y[i0] - 2) {
+    for (let i = i0; i <= i1; i++) {
+      if (!p.curbR[i]) continue;
+      const a = at(i, HW + 1.1);
+      pools.railPost.add(mat(a.x, a.y + 0.5, a.z, 0.09, 1.0, 0.09));
+      if (i < i1 && p.curbR[i + 1]) {
+        const b = at(i + 1, HW + 1.1);
+        const seg = Math.hypot(b.x - a.x, b.z - a.z), ry = Math.atan2(a.x - b.x, a.z - b.z), pitch = Math.atan2(b.y - a.y, seg);
+        pools.rail.add(mat((a.x + b.x) / 2, (a.y + b.y) / 2 + 0.95, (a.z + b.z) / 2, 0.07, 0.07, seg, ry, pitch));
+        pools.rail.add(mat((a.x + b.x) / 2, (a.y + b.y) / 2 + 0.55, (a.z + b.z) / 2, 0.05, 0.05, seg, ry, pitch));
+      }
     }
   }
 
-  // Båtar
-  for (let i = 0; i < 3; i++) {
-    if (r() > 0.5) continue;
-    const z = z0 - r() * SEG, x = roadX(z) + 240 + r() * 500;
-    if (terrainH(x, z) > -3) continue;
-    const ry = r() * Math.PI;
-    pools.hull.add(mat(x, 0.2, z, 1.8, 0.7, 4.5, ry));
+  // grästuvor en bit ut från vägkanten
+  for (let k = 0; k < 26; k++) {
+    const i = i0 + Math.floor(r() * (i1 - i0 + 1));
+    const side = r() < 0.55 ? -1 : 1;
+    const o = side * (HW + 2.6 + r() * r() * 12);
+    const a = at(i, o);
+    if (!clearOfRoads(a.x, a.z, HW + 2.4, p)) continue;
+    const y = world.terrainH(a.x, a.z);
+    if (y < 1.9) continue;
+    const sc = 0.6 + r() * 0.7;
+    pools.tuft.add(mat(a.x, y - 0.05, a.z, sc * 1.4, sc, sc * 1.4, r() * 3), TUFTS[Math.floor(r() * TUFTS.length)]);
   }
 
-  // Grästuvor längs vägen och på slänten
-  for (let i = 0; i < 110; i++) {
-    const z = z0 - r() * SEG;
-    const side = r();
-    let d;
-    if (side < 0.55) d = -HW - 2.5 - Math.pow(r(), 2) * 25;
-    else if (side < 0.75) d = RAIL + 0.6 + r() * 1.2;
-    else d = FLAT + 1 + r() * 30;
-    const x = roadX(z) + d;
-    const y = terrainH(x, z) - 0.05;
-    const sc = 0.6 + r() * 0.8;
-    pools.tuft.add(mat(x, y, z, sc * 1.4, sc, sc * 1.4, r() * 3), TUFTS[Math.floor(r() * TUFTS.length)]);
+  // stadsgata: hus på båda sidor
+  if (laneNow === 'town') {
+    for (let k = 0; k < 6; k++) {
+      const i = i0 + Math.floor(r() * (i1 - i0 + 1));
+      const side = k % 2 ? 1 : -1;
+      const w = 5 + r() * 3, dep = 5 + r() * 3, ht = 4 + r() * 5;
+      const a = at(i, side * (FLAT + 2 + dep / 2 + r() * 6));
+      if (!clearOfRoads(a.x, a.z, FLAT + dep * 0.6, p)) continue;
+      const y = world.terrainH(a.x, a.z);
+      pools.cWall.add(mat(a.x, y - 3 + (ht + 3) / 2, a.z, w, ht + 3, dep, a.h), WALLS[Math.floor(r() * WALLS.length)]);
+      const rh = 1.4 + r() * 1.6;
+      pools.cRoof.add(mat(a.x, y + ht + rh / 2, a.z, w * 1.2, rh, dep * 1.2, a.h), ROOFS[Math.floor(r() * ROOFS.length)]);
+    }
   }
 
-  for (const p of Object.values(pools)) p.end();
+  // träd: på krönet ofta, längs kustvägen ibland
+  const trees = laneNow === 'ridge' ? 2 : laneNow === 'coast' && r() < 0.5 ? 1 : 0;
+  for (let k = 0; k < trees; k++) {
+    const i = i0 + Math.floor(r() * (i1 - i0 + 1));
+    const side = laneNow === 'coast' ? -1 : r() < 0.5 ? -1 : 1;
+    const a = at(i, side * (FLAT + 2.5 + r() * 14));
+    if (!clearOfRoads(a.x, a.z, FLAT + 1.5, p)) continue;
+    addTree(pools.cTrunk, pools.cCrown, a.x, a.z, 1 + r() * 0.4, r);
+  }
+
+  // parasoll på stranden
+  if (laneNow === 'beach') {
+    for (let k = 0; k < 3; k++) {
+      if (r() < 0.35) continue;
+      const i = i0 + Math.floor(r() * (i1 - i0 + 1));
+      const a = at(i, HW + 5 + r() * 14);
+      const y = world.terrainH(a.x, a.z);
+      if (y < 0.3) continue;
+      pools.umbPole.add(mat(a.x, y + 1.1, a.z, 0.05, 2.2, 0.05));
+      pools.umbrella.add(mat(a.x, y + 2.3, a.z, 1.5, 1, 1.5, r() * 3, (r() - 0.5) * 0.3), UMBRELLAS[Math.floor(r() * UMBRELLAS.length)]);
+    }
+  }
+
+  for (const name of CHUNK_POOLS) pools[name].end();
+  chunks.set(`${p.id}:${c}`, { p, slots });
+}
+function freeChunk(k) {
+  const ch = chunks.get(k);
+  for (const name of CHUNK_POOLS) pools[name].free(ch.slots[name]);
+  chunks.delete(k);
 }
 
-const built = new Set();
-function updateSegments(pz) {
-  const cur = Math.floor(-pz / SEG);
-  const from = cur - 2, to = cur + Math.ceil(ROAD_AHEAD / SEG) - 1;
-  for (const k of built) if (k < from || k > to) { built.delete(k); }
-  for (let k = from; k <= to; k++) if (!built.has(k)) { buildSegment(k); built.add(k); }
+// ---------- Markrutor (64 m): stadens hus, träd på kullarna, båtar ----------
+const TILE = 64;
+const tiles = new Map();
+function buildTile(ti, tj) {
+  const r = rng(SEED ^ (ti * 73856093) ^ (tj * 19349663));
+  const slots = {};
+  for (const name of TILE_POOLS) { slots[name] = pools[name].alloc(); pools[name].begin(slots[name]); }
+  const cx = (ti + 0.5) * TILE, cz = (tj + 0.5) * TILE;
+  const u = world.uAt(cx, cz);
+  if (u > 10 && u < 190) {
+    for (let k = 0; k < 14; k++) {
+      const x = ti * TILE + r() * TILE, z = tj * TILE + r() * TILE;
+      const uu = world.uAt(x, z);
+      if (uu < 30 || uu > 180) continue;
+      const w = 4 + r() * 5, dep = 4 + r() * 5, ht = 3.5 + r() * (r() < 0.12 ? 11 : 5);
+      if (!clearOfRoads(x, z, FLAT + 3 + Math.max(w, dep) * 0.75)) continue;
+      const y = world.terrainH(x, z);
+      if (y < 2) continue;
+      const ry = (r() - 0.5) * 0.5 + Math.round(r()) * Math.PI / 2;
+      pools.tWall.add(mat(x, y - 3 + (ht + 3) / 2, z, w, ht + 3, dep, ry), WALLS[Math.floor(r() * WALLS.length)]);
+      if (ht < 12 || r() < 0.3) {
+        const rh = 1.4 + r() * 2;
+        pools.tRoof.add(mat(x, y + ht + rh / 2, z, w * 1.2, rh, dep * 1.2, ry), ROOFS[Math.floor(r() * ROOFS.length)]);
+      }
+    }
+  }
+  const nTrees = u > 160 ? 3 : u > 30 ? (r() < 0.5 ? 1 : 0) : 0;
+  for (let k = 0; k < nTrees; k++) {
+    const x = ti * TILE + r() * TILE, z = tj * TILE + r() * TILE;
+    if (world.uAt(x, z) < 32 || !clearOfRoads(x, z, FLAT + 4)) continue;
+    addTree(pools.tTrunk, pools.tCrown, x, z, 0.9 + r() * 0.6, r);
+  }
+  if (u < -60 && r() < 0.3) {
+    const x = ti * TILE + r() * TILE, z = tj * TILE + r() * TILE;
+    pools.hull.add(mat(x, 0.2, z, 1.8, 0.7, 4.5, r() * Math.PI));
+  }
+  for (const name of TILE_POOLS) pools[name].end();
+  tiles.set(`${ti},${tj}`, { slots });
 }
+function freeTile(k) {
+  const t = tiles.get(k);
+  for (const name of TILE_POOLS) pools[name].free(t.slots[name]);
+  tiles.delete(k);
+}
+
+function updateProps(budget = 6) {
+  // vägavsnitt i närheten
+  const want = new Map();
+  for (const p of world.pieces) {
+    if (!p.mesh) continue;
+    const nC = Math.ceil((p.N - 1) / CHUNK);
+    for (let c = 0; c < nC; c++) {
+      const zc = p.zStart - (c + 0.5) * CHUNK * STEP;
+      if (zc > state.z + 60 || zc < state.z - 640) continue;
+      want.set(`${p.id}:${c}`, [p, c]);
+    }
+  }
+  for (const k of [...chunks.keys()]) if (!want.has(k)) freeChunk(k);
+  let built = 0;
+  for (const [k, [p, c]] of want) if (!chunks.has(k) && built < budget) { buildChunk(p, c); built++; }
+  // markrutor
+  const tw = new Set();
+  for (let ti = Math.floor((state.x - 400) / TILE); ti <= Math.floor((state.x + 400) / TILE); ti++)
+    for (let tj = Math.floor((state.z - 640) / TILE); tj <= Math.floor((state.z + 80) / TILE); tj++) tw.add(`${ti},${tj}`);
+  for (const k of [...tiles.keys()]) if (!tw.has(k)) freeTile(k);
+  for (const k of tw) if (!tiles.has(k) && built < budget + 4) {
+    const [ti, tj] = k.split(',').map(Number);
+    buildTile(ti, tj); built++;
+  }
+  return built;
+}
+
+// när vägbitar skapas och tas bort
+function disposePiece(p) {
+  if (p.mesh) { scene.remove(p.mesh); p.mesh.geometry.dispose(); p.mesh = null; }
+  if (p.sign) { scene.remove(p.sign); p.sign = null; }
+  for (const k of [...chunks.keys()]) if (chunks.get(k).p === p) freeChunk(k);
+}
+world.net.onSpawn = (leaf, kids) => {
+  for (const k of kids) buildRoadMesh(k);
+  if (kids.length > 1) makeSign(leaf, kids);
+  farDirty = true;
+};
+for (const p of world.pieces) buildRoadMesh(p);
 
 // ============================================================
 //  Skejtaren
@@ -489,9 +637,10 @@ scene.add(rider.root);
 // ============================================================
 //  Spelets tillstånd
 // ============================================================
+const S0 = world.net.current.sample(0, {});
 const state = {
-  x: roadX(0), z: 0, y: roadY(0),
-  vy: 0, speed: CFG.cruiseSpeed, heading: Math.atan(roadSlopeX(0)),
+  x: S0.x, z: 0, y: S0.y,
+  vy: 0, speed: CFG.cruiseSpeed, heading: S0.heading,
   grounded: true, distance: 0, best: 0, crouch: 0, air: 0, time: 0,
 };
 try { state.best = Number(localStorage.getItem('spel.best')) || 0; } catch { /* privat läge */ }
@@ -550,6 +699,7 @@ canvas.addEventListener('pointercancel', endTouch);
 const hud = {
   dist: document.getElementById('hudDist'),
   speed: document.getElementById('hudSpeed'),
+  road: document.getElementById('hudRoad'),
   msg: document.getElementById('hudMsg'),
   hint: document.getElementById('hint'),
 };
@@ -565,18 +715,15 @@ setTimeout(() => hud.hint && hud.hint.classList.add('fade'), 5000);
 // ============================================================
 //  Fysik
 // ============================================================
-const groundAt = (x, z) => {
-  const d = x - roadX(z);
-  if (d >= -HW && d <= HW) return roadY(z) + 0.02;
-  if (d < -HW && d >= -HW - 0.55) return roadY(z) + 0.22;
-  return terrainH(x, z);
-};
+const RS = {}, RA = {};
+let curPiece = world.net.current;
 
 function step(dt) {
   let steer = (input.right || input.keyR ? 1 : 0) - (input.left || input.keyL ? 1 : 0) + input.drag;
   steer = Math.max(-1, Math.min(1, steer));
-  const roadHeading = Math.atan(roadSlopeX(state.z));
-  const target = roadHeading - steer * CFG.maxTurn;
+
+  curPiece.sample(state.z, RS);
+  const target = RS.heading - steer * CFG.maxTurn;
   state.heading += (target - state.heading) * Math.min(1, dt * (state.grounded ? 3 : 1));
 
   if (input.jumpQueued) {
@@ -590,35 +737,32 @@ function step(dt) {
   state.distance += state.speed * dt;
   state.time += dt;
 
-  // Räcket på havssidan: studsa tillbaka
-  const d = state.x - roadX(state.z);
-  if (d > HW - 0.3) {
-    state.x = roadX(state.z) + HW - 0.3;
-    state.heading = roadHeading + 0.12;
-    state.speed -= state.speed * 1.5 * dt;
-  }
-  // Kantstenen mot slänten till vänster: studsa tillbaka
-  if (d < -HW + 0.3) {
-    state.x = roadX(state.z) - HW + 0.3;
-    state.heading = roadHeading - 0.12;
+  // vilken vägbit är vi på? (vid en delning: den gren man styr in på)
+  curPiece = world.update(state.x, state.z);
+  curPiece.sample(state.z, RS);
+  // håll dig på vägen (kantsten på båda sidor studsar tillbaka)
+  const len = Math.hypot(1, RS.sx);
+  const d = curPiece.lateral(state.x, state.z);
+  const lim = HW - 0.3;
+  if (Math.abs(d) > lim) {
+    state.x = RS.x + Math.sign(d) * lim * len;
+    state.heading = RS.heading + Math.sign(d) * 0.12;
     state.speed -= state.speed * 1.5 * dt;
   }
 
-  const ground = groundAt(state.x, state.z);
-  const offRoad = d < -HW - 0.55 || d > HW + 0.35;
-
+  const ground = RS.y + 0.02;
   if (state.grounded) {
-    const slope = groundAt(state.x + fx, state.z + fz) - ground;
-    state.speed -= slope * CFG.slopeEffect * dt;
+    const ahead = curPiece.sample(state.z + fz, RA).y + 0.02;
+    state.speed -= (ahead - ground) * CFG.slopeEffect * dt;
     if (state.speed < CFG.cruiseSpeed) state.speed += 7 * dt;
-    state.speed -= state.speed * (offRoad ? 0.9 : 0.02) * dt;
+    state.speed -= state.speed * 0.02 * dt;
     const vyGround = (ground - state.y) / dt;
     if (vyGround < state.vy - CFG.gravity * dt * 6 && state.speed > 20) {
       state.grounded = false;
       state.y += state.vy * dt;
     } else {
       state.vy = vyGround;
-      state.y = ground + (offRoad ? Math.sin(state.distance * 3) * 0.03 : 0);
+      state.y = ground;
     }
   } else {
     state.vy -= CFG.gravity * dt;
@@ -631,6 +775,17 @@ function step(dt) {
     }
   }
   state.speed = Math.max(0, Math.min(CFG.maxSpeed, state.speed));
+
+  // tala om när vägen delar sig
+  const fork = world.nextFork(state.z);
+  if (fork && fork.dist < 170 && !world.net.forkNotified.has(fork.piece.id)) {
+    world.net.forkNotified.add(fork.piece.id);
+    const opts = [...fork.piece.children].sort((a, b) => b.uTo - a.uTo).map((k) => {
+      const lbl = LANES[k.laneTo].label;
+      return k.uTo > fork.piece.uTo ? `← ${lbl}` : k.uTo < fork.piece.uTo ? `${lbl} →` : `↑ ${lbl}`;
+    });
+    flash(`Vägen delar sig!\n${opts.join('\n')}`, 3);
+  }
 
   animateRider(dt, steer);
 }
@@ -652,7 +807,6 @@ function animateRider(dt, steer) {
   r.arms[1].rotation.z += (spread - r.arms[1].rotation.z) * Math.min(1, dt * 6);
   r.arms.forEach((a, i) => { a.rotation.x = Math.sin(t * 2 + i) * 0.08 + 0.15; });
   r.head.rotation.y = steer * 0.3;
-  // fladdrande skjorta och hår i fartvinden
   r.tail.rotation.x = 0.12 * sp + Math.sin(t * 14) * 0.05 * sp;
   r.tail.scale.z = 0.24 + Math.sin(t * 11) * 0.015 * sp;
   r.hairTufts.forEach((h, i) => { h.rotation.x = 1.9 - sp * 0.3 + Math.sin(t * 13 + i) * 0.12 * sp; });
@@ -668,11 +822,11 @@ function updateCamera(dt, snap = false) {
   const back = 3.4 + state.speed * 0.03, up = 1.65;
   const tx = state.x + Math.sin(camHeading) * back;
   const tz = state.z + Math.cos(camHeading) * back;
-  let ty = Math.max(state.y + up, groundAt(tx, tz) + 1.0);
+  let ty = Math.max(state.y + up, world.terrainH(tx, tz) + 1.0);
   // se till att siktlinjen mot figuren går fri från terrängen
   const headY = state.y + 1.2;
-  for (const f of [0.25, 0.5, 0.75]) {
-    const gy = terrainH(tx + (state.x - tx) * f, tz + (state.z - tz) * f) + 0.6;
+  for (const f of [0.33, 0.66]) {
+    const gy = world.terrainH(tx + (state.x - tx) * f, tz + (state.z - tz) * f) + 0.6;
     if (ty * (1 - f) + headY * f < gy) ty = (gy - headY * f) / (1 - f);
   }
   camTarget.set(tx, ty, tz);
@@ -688,13 +842,12 @@ function updateCamera(dt, snap = false) {
 // ============================================================
 //  Världsuppdatering
 // ============================================================
-let roadAt = null;
-function updateWorld(force = false) {
-  if (force) { nearTerrain.userData.center = null; farTerrain.userData.center = null; }
-  updateTerrain(nearTerrain, 240, 30);
-  updateTerrain(farTerrain, 1100, 150);
-  if (force || roadAt === null || Math.abs(state.z - roadAt) > 20) { rebuildRoad(state.z); roadAt = state.z; }
-  updateSegments(state.z);
+function updateWorld(dt, force = false) {
+  updateTerrain(nearTerrain, 240, 30, force);
+  farTimer -= dt;
+  if (force || (farDirty && farTimer <= 0)) { updateTerrain(farTerrain, 1100, 0, true); farDirty = false; farTimer = 0.8; }
+  else updateTerrain(farTerrain, 1100, 150, false);
+  updateProps();
   sky.position.copy(camera.position);
   sea.position.set(state.x, 0, state.z);
   sun.position.set(state.x + SUN_OFFSET.x, state.y + SUN_OFFSET.y, state.z + SUN_OFFSET.z);
@@ -702,9 +855,16 @@ function updateWorld(force = false) {
 }
 
 // ============================================================
-//  Huvudloop
+//  Grafikinställningar (från menyn)
 // ============================================================
 const post = createPost(renderer);
+function applySettings(s) { post.setLines(s.lines !== false); }
+try { applySettings(JSON.parse(localStorage.getItem('spel.settings') || '{}')); } catch { applySettings({}); }
+window.addEventListener('spel-settings', (ev) => applySettings(ev.detail || {}));
+
+// ============================================================
+//  Huvudloop
+// ============================================================
 function resize() {
   const { width, height } = canvas.getBoundingClientRect();
   renderer.setSize(width, height, false);
@@ -715,9 +875,10 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-updateWorld(true);
+curPiece = world.update(state.x, state.z);
 updateCamera(0, true);
-updateWorld();
+updateWorld(0, true);
+for (let i = 0; i < 60 && updateProps(20) > 0; i++); // fyll världen direkt vid start
 
 const menu = document.getElementById('menu');
 let last = performance.now(), hudTimer = 0;
@@ -747,7 +908,7 @@ function frame(now) {
   if (!paused) {
     step(dt);
     updateCamera(dt);
-    updateWorld();
+    updateWorld(dt);
     seaMat.uniforms.time.value += dt;
     adaptQuality(dt);
 
@@ -757,6 +918,7 @@ function frame(now) {
       const m = Math.floor(state.distance);
       if (hud.dist) hud.dist.textContent = `${m} m`;
       if (hud.speed) hud.speed.textContent = `${Math.round(state.speed * 3.6)} km/h`;
+      if (hud.road) hud.road.textContent = LANES[curPiece.lane].label;
       if (m > state.best + 50) {
         state.best = m;
         try { localStorage.setItem('spel.best', String(m)); } catch { /* ignoreras */ }
@@ -769,4 +931,9 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-window.__game = { state, CFG };
+// För felsökning/test i konsolen: kör spelet framåt utan att rita
+window.__game = {
+  state, CFG, world, input,
+  sim(seconds) { for (let t = 0; t < seconds; t += 1 / 30) { step(1 / 30); updateCamera(1 / 30); updateWorld(1 / 30); } },
+  lane: () => curPiece.lane,
+};

@@ -15,6 +15,7 @@ const ASSETS = [
   './sky.js',
   './rider.js',
   './post.js',
+  './world.js',
   './vendor/three.min.js',
   './build.js',
   './manifest.webmanifest',

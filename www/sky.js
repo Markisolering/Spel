@@ -174,8 +174,8 @@ function paintPanorama() {
   }
   // Små molntussar utspridda högt upp
   for (let i = 0; i < 70; i++) {
-    const el = 0.3 + r() * 0.72;
-    const sz = 0.015 + r() * 0.04;
+    const el = 0.3 + r() * 0.4;
+    const sz = 0.012 + r() * 0.03;
     cloud(g, r, -AZ + r() * AZ * 2, el, sz * (1.2 + r()), sz * (0.5 + r() * 0.3), { towers: 1 });
   }
   return c;

@@ -20,6 +20,7 @@
     <div class="hud">
       <span id="hudDist" class="hud-dist">0 m</span>
       <span id="hudSpeed" class="hud-speed">0 km/h</span>
+      <span id="hudRoad" class="hud-road"></span>
     </div>
     <button id="menuBtn" class="icon-btn" aria-label="Meny" aria-expanded="false" aria-controls="menu">
       <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
@@ -50,7 +51,22 @@
   <div id="menuBackdrop" class="backdrop" hidden></div>
   <section id="menu" class="sheet" hidden aria-label="Meny">
     <div class="sheet-handle"></div>
-    <h2>Om appen</h2>
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" id="tabGfx" aria-selected="true" aria-controls="panelGfx">Grafik</button>
+      <button class="tab" role="tab" id="tabAbout" aria-selected="false" aria-controls="panelAbout">Om appen</button>
+    </div>
+
+    <div id="panelGfx" role="tabpanel" aria-labelledby="tabGfx">
+      <label class="setting">
+        <span>
+          <strong>Handritade streck</strong>
+          <small>Tuschlinjer, skisstreck och skraffering</small>
+        </span>
+        <input type="checkbox" id="setLines" class="switch" checked>
+      </label>
+    </div>
+
+    <div id="panelAbout" role="tabpanel" aria-labelledby="tabAbout" hidden>
     <dl class="info">
       <dt>Version</dt><dd id="versionText">–</dd>
       <dt>Bygge</dt><dd id="buildText">–</dd>
@@ -62,6 +78,7 @@
 
     <button id="installBtn" class="btn btn-ghost" hidden>Installera som app</button>
     <a id="apkLink" class="btn btn-ghost" hidden>Ladda ned Android-app (APK)</a>
+    </div>
   </section>
 
   <script type="module" src="game.js"></script>

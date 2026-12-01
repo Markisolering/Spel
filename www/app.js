@@ -33,6 +33,26 @@ function openMenu(open) {
 ui.menuBtn.addEventListener('click', () => openMenu(ui.menu.hidden));
 ui.backdrop.addEventListener('click', () => openMenu(false));
 
+// ---------- Flikar och grafikinställningar ----------
+const tabs = [[$('tabGfx'), $('panelGfx')], [$('tabAbout'), $('panelAbout')]];
+tabs.forEach(([tab]) => tab && tab.addEventListener('click', () => {
+  tabs.forEach(([t, p]) => { const on = t === tab; t.setAttribute('aria-selected', String(on)); p.hidden = !on; });
+}));
+
+function loadSettings() {
+  try { return JSON.parse(localStorage.getItem('spel.settings') || '{}'); } catch { return {}; }
+}
+function saveSettings(s) {
+  try { localStorage.setItem('spel.settings', JSON.stringify(s)); } catch { /* privat läge */ }
+  window.dispatchEvent(new CustomEvent('spel-settings', { detail: s }));
+}
+const settings = loadSettings();
+const linesSwitch = $('setLines');
+if (linesSwitch) {
+  linesSwitch.checked = settings.lines !== false;
+  linesSwitch.addEventListener('change', () => { settings.lines = linesSwitch.checked; saveSettings(settings); });
+}
+
 // ---------- Versionsinfo ----------
 function formatBuild(b) {
   if (!b.build) return 'utvecklingsläge';

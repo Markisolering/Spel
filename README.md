@@ -1,7 +1,9 @@
 # Spel
 
-Ett mobilspel för Android, byggt steg för steg. Du åker skateboard längs en kustväg
-med backar, stor blå himmel, moln och havet nedanför.
+Ett mobilspel för Android, byggt steg för steg. Du åker skateboard genom ett kustlandskap
+med backar, stor blå himmel, moln och havet nedanför. Vägen delar sig slumpmässigt mot
+**Staden**, **Krönet**, **Stranden** eller fortsätter på **Kustvägen** – styr för att välja.
+Landskapet och vägnätet slumpas om vid varje start.
 
 **Styrning:** ◀ ▶ eller svep åt sidan för att svänga, tryck på skärmen eller *Hoppa* för att hoppa.
 På dator: piltangenter/A D och mellanslag.
@@ -31,7 +33,8 @@ en ruta högst upp när en ny version finns.
 | Sökväg | Vad |
 | --- | --- |
 | `www/` | Själva appen (det som visas). Allt spelinnehåll hamnar här. |
-| `www/game.js` | **Spelet** (3D med three.js): värld, hav, stad, fysik och kamera. Överst finns `CFG` med fart, hopphöjd, svängning m.m. |
+| `www/world.js` | Det slumpade landskapet och vägnätet med delningar. |
+| `www/game.js` | **Spelet** (3D med three.js): terräng, hav, hus, fysik och kamera. Överst finns `CFG` med fart, hopphöjd, svängning m.m. |
 | `www/sky.js` | Den målade himlen med stackmoln och berg vid horisonten. |
 | `www/rider.js` | Skejtaren (kläder, ryggsäck, bräda). |
 | `www/textures.js` | Texturer som målas i koden: gräs, betong, husfönster, grästuvor. |
