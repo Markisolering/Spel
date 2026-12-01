@@ -39,6 +39,10 @@ body {
 .hud { display: flex; flex-direction: column; text-shadow: 0 1px 3px rgba(0,0,0,.45); }
 .hud-dist { font-size: 28px; font-weight: 800; letter-spacing: .5px; }
 .hud-speed { font-size: 14px; opacity: .9; }
+.vignette {
+  position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(5,25,70,.32) 100%);
+}
 .hud-msg {
   position: absolute; left: 0; right: 0; top: 30%;
   text-align: center; font-size: 30px; font-weight: 800;

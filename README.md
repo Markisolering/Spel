@@ -24,14 +24,18 @@ GitHub-repo (standardbranchen)
 ```
 
 Båda varianterna kollar också själva efter uppdatering när appen startas, och visar
-en gul ruta längst ned när en ny version finns.
+en ruta högst upp när en ny version finns.
 
 ## Mappar och filer
 
 | Sökväg | Vad |
 | --- | --- |
 | `www/` | Själva appen (det som visas). Allt spelinnehåll hamnar här. |
-| `www/game.js` | **Spelet** (3D med three.js). Överst finns `CFG` med fart, hopphöjd, svängning m.m. |
+| `www/game.js` | **Spelet** (3D med three.js): värld, hav, stad, fysik och kamera. Överst finns `CFG` med fart, hopphöjd, svängning m.m. |
+| `www/sky.js` | Den målade himlen med stackmoln och berg vid horisonten. |
+| `www/rider.js` | Skejtaren (kläder, ryggsäck, bräda). |
+| `www/textures.js` | Texturer som målas i koden: gräs, betong, husfönster, grästuvor. |
+| `www/outline.js` | Tuschkonturer runt figurer och hus. |
 | `www/vendor/three.min.js` | 3D-biblioteket three.js. Byggs om med `npm run vendor`. |
 | `www/app.js` | App-skalet: meny, versionsinfo och uppdateringslogik. |
 | `www/sw.js` | Service worker: offline-stöd och uppdateringar för webbappen. Lägg till nya filer i listan `ASSETS`. |
