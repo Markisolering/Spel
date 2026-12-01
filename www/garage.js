@@ -14,7 +14,7 @@ export const VEHICLES = {
     desc: 'Följer vägarna på land (drar mycket bensin), kör fritt i havet. Gasar själv. Kör ut i vattnet vid båtramper och stränder.' },
 };
 export const FUEL_PRICE = 2;                       // poäng per liter
-const TANK = [20, 35, 50, 70], TANK_COST = [150, 300, 600];
+const TANK = [25, 40, 60, 80], TANK_COST = [150, 300, 600];
 const ECO = [1, 0.8, 0.65, 0.5], ECO_COST = [200, 400, 800];
 const gname = (id) => (GARAGES.find((g) => g.id === id) || {}).name || '?';
 

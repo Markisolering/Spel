@@ -15,15 +15,15 @@ export { COLS, ROWS, CELL, MARGIN, cellName, terrainOf };
 export const TOWERS = {
   sling: { name: 'Slangbella', icon: '🎯', color: '#c97a3a', desc: 'Billig och pålitlig. Skjuter sten på en fiende i taget.',
     cost: [50, 60, 120], range: [2.2, 2.5, 2.8], dmg: [4, 6.5, 10], rate: [1.2, 1.35, 1.5] },
-  water: { name: 'Vattenkanon', icon: '💧', color: '#3f8fd8', desc: 'Sprutar vatten som bromsar fienderna.',
-    cost: [90, 90, 160], range: [2.0, 2.3, 2.6], dmg: [1, 1.6, 2.5], rate: [2, 2.3, 2.6], slow: [0.4, 0.5, 0.6] },
+  water: { name: 'Vattenkanon', icon: '💧', color: '#3f8fd8', desc: 'Sprutar vatten som bromsar vättarna där det träffar. Blöta vättar tar 30 % mer skada av andra torn.',
+    cost: [70, 80, 140], range: [2.2, 2.5, 2.8], dmg: [1.5, 2.5, 4], rate: [1.6, 1.8, 2.0], slow: [0.45, 0.55, 0.65] },
   light: { name: 'Fyrtorn', icon: '🔦', color: '#e9c23a', desc: 'Lång räckvidd och kraftig ljusstråle, men laddar långsamt.',
     cost: [160, 150, 260], range: [4.5, 5.0, 5.6], dmg: [18, 30, 48], rate: [0.4, 0.45, 0.5] },
-  fire: { name: 'Fyrverkeri', icon: '🎆', color: '#d9533a', desc: 'Raketer som exploderar och träffar flera fiender.',
-    cost: [200, 180, 300], range: [2.6, 2.8, 3.1], dmg: [7, 11, 17], rate: [0.6, 0.65, 0.75], splash: [0.9, 1.0, 1.2] },
+  fire: { name: 'Fyrverkeri', icon: '🎆', color: '#d9533a', desc: 'Raketer som exploderar och träffar flera fiender – bäst mot klungor.',
+    cost: [140, 150, 260], range: [2.4, 2.7, 3.0], dmg: [9, 15, 25], rate: [0.6, 0.65, 0.7], splash: [1.0, 1.2, 1.4] },
   // --- i vatten ---
   mine: { name: 'Sjömina', icon: '💣', color: '#55606e', sea: true, desc: 'Flytande mina som exploderar och träffar flera vättar i vattnet.',
-    cost: [80, 80, 150], range: [1.3, 1.5, 1.7], dmg: [9, 14, 22], rate: [0.5, 0.55, 0.6], splash: [0.8, 0.9, 1.0] },
+    cost: [70, 75, 140], range: [1.5, 1.7, 1.9], dmg: [10, 16, 25], rate: [0.5, 0.55, 0.6], splash: [0.9, 1.0, 1.1] },
   buoy: { name: 'Bojkanon', icon: '⚓', color: '#d64545', sea: true, desc: 'Kanon på en boj. Skjuter långt ut över vattnet.',
     cost: [140, 130, 240], range: [3.6, 4.0, 4.5], dmg: [8, 13, 20], rate: [0.8, 0.9, 1.0] },
 };
@@ -31,7 +31,7 @@ export const TOWERS = {
 TOWERS.tele = { name: 'Teleportör', icon: '🌀', color: '#8a5fd0', tele: true, desc: 'Står du vid en teleportör kan du teleportera dig till en annan.',
   cost: [150], range: [0], dmg: [0], rate: [0] };
 export const isSeaTower = (type) => !!(TOWERS[type] && TOWERS[type].sea);
-const CABLE_COST = 40, CABLE_MAX = 3; // kabel: pris och längsta avstånd (rutor)
+const CABLE_COST = 60, CABLE_MAX = 3; // kabel: pris och längsta avstånd (rutor)
 const ENEMIES = {
   fog: { name: 'Dimvätte', hp: 12, speed: 1.1, lives: 1, r: 0.22, color: '#dfe6f0' },
   fast: { name: 'Vindvätte', hp: 7, speed: 1.9, lives: 1, r: 0.17, color: '#f4f8ff' },
@@ -40,7 +40,7 @@ const ENEMIES = {
 };
 const LIVES = 20;
 const KILL_REWARD = 1;
-const waveReward = (w) => 10 + 5 * w;
+const waveReward = (w) => 5 + 3 * w; // bonus för klarad våg (huvudinkomsten ska vara skejtrundorna)
 function waveList(w) {
   const list = [];
   const n = 6 + w * 2;
@@ -198,7 +198,8 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
   function startWave(auto) {
     if (run) return;
     const mul = Math.pow(1.17, td.wave - 1);
-    run = { queue: waveList(td.wave), spawnT: 0, enemies: [], shots: [], fx: [], mul, kills: 0 };
+    // vättarna kommer i klungor (3–6 st), med en paus mellan klungorna
+    run = { queue: waveList(td.wave), spawnT: 0, spawned: 0, burst: Math.min(6, 3 + Math.floor(td.wave / 4)), enemies: [], shots: [], fx: [], mul, kills: 0 };
     for (const t of Object.values(td.towers)) t.cd = 0;
     message = auto ? { won: false, text: 'Medan du var på väg kom dimvättarna! Försvara Hemmet.', noSkate: true } : null;
     renderBar(); renderPanel();
@@ -229,11 +230,13 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       // varje vätte börjar på sin egen plats ute i havet (brett) och simmar in mot landstigningen
       const spread = (Math.random() * 2 - 1) * 2.4, along = Math.random() * 0.8;
       run.enemies.push({ type, d: 0, hp: E.hp * run.mul, max: E.hp * run.mul, slowT: 0, slow: 0, x: 0, y: 0, spread, along });
-      run.spawnT = type === 'boss' ? 2 : 0.8;
+      run.spawned++;
+      run.spawnT = type === 'boss' ? 2.5 : run.spawned % run.burst === 0 ? 2.4 : 0.35;
     }
     for (const e of run.enemies) {
       const E = ENEMIES[e.type];
       e.slowT -= dt;
+      if (e.wet > 0) e.wet -= dt;
       if (e.hold) { enemyPos(e); continue; } // hålls kvar där jag slåss i skejtvyn
       e.d += E.speed * (e.slowT > 0 ? 1 - e.slow : 1) * dt;
       // når den platsen där jag står och slåss? då tar striden i skejtvyn över
@@ -261,7 +264,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       t.cd = 1 / (towerStat(t, 'rate') * B.rate);
       const dmg = towerStat(t, 'dmg') * B.dmg;
       if (t.type === 'light') {
-        target.hp -= dmg;
+        target.hp -= dmg * (target.wet > 0 ? 1.3 : 1);
         if (B.slow) { target.slow = B.slow; target.slowT = 1.2; }
         run.fx.push({ kind: 'beam', x1: tx, y1: ty, x2: target.x, y2: target.y, t: 0.18 });
       } else {
@@ -275,11 +278,12 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       if (d <= step || s.target.done) {
         s.hit = true;
         if (s.splash) {
-          for (const e of run.enemies) if (Math.hypot(e.x - s.target.x, e.y - s.target.y) <= s.splash) e.hp -= s.dmg;
+          for (const e of run.enemies) if (Math.hypot(e.x - s.target.x, e.y - s.target.y) <= s.splash) e.hp -= s.dmg * (e.wet > 0 && s.type !== 'water' ? 1.3 : 1);
           run.fx.push({ kind: 'boom', x: s.target.x, y: s.target.y, r: s.splash, t: 0.3 });
         } else if (!s.target.done) {
-          s.target.hp -= s.dmg;
-          if (s.slow) { s.target.slow = s.slow; s.target.slowT = 1.2; }
+          s.target.hp -= s.dmg * (s.target.wet > 0 && s.type !== 'water' ? 1.3 : 1);
+          // vatten bromsar (och blöter ner) alla vättar runt träffen
+          if (s.slow) for (const e of run.enemies) if (Math.hypot(e.x - s.target.x, e.y - s.target.y) <= 0.7) { e.slow = Math.max(e.slowT > 0 ? e.slow : 0, s.slow); e.slowT = 2.5; if (s.type === 'water') e.wet = 3; }
         }
       } else { s.x += (dx / d) * step; s.y += (dy / d) * step; }
     }
@@ -602,7 +606,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       if (progress.points < T.cost[0]) return;
       progress.points -= T.cost[0];
       // står man redan där byggs det direkt, annars blir det en byggplats
-      td.towers[sel.key] = { type: b.dataset.buy, lvl: 1, built: distTo(sel.key) < 0.2 };
+      td.towers[sel.key] = { type: b.dataset.buy, lvl: 1, built: distTo(sel.key) < 0.2 || !Object.keys(td.towers).length } // första tornet byggs direkt;
       commit();
     }));
     panel.querySelector('[data-go]')?.addEventListener('click', () => {

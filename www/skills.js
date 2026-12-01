@@ -28,17 +28,17 @@ export const SKILLS = [
 
   // --- Luft (mitten) ---
   { id: 'highJump', name: 'Högre hopp', icon: '⤴️', pos: { col: -0.5, row: 2 }, requires: { id: 'wheels', level: 1 },
-    desc: 'Hoppa högre och längre.',
-    levels: [{ cost: 180, text: '+20 % hopphöjd' }, { cost: 380, text: '+40 % hopphöjd' }] },
+    desc: 'Hoppa högre och längre – lättare att ta sig över krön och hinder.',
+    levels: [{ cost: 150, text: '+20 % hopphöjd' }, { cost: 300, text: '+40 % hopphöjd' }] },
   { id: 'aero', name: 'Aerodynamik', icon: '🌬️', pos: { col: -0.5, row: 3 }, requires: { id: 'highJump', level: 1 },
-    desc: 'Smidigare hållning: mindre luftmotstånd i hög fart.',
-    levels: [{ cost: 320, text: '25 % mindre luftmotstånd' }, { cost: 600, text: '45 % mindre luftmotstånd' }] },
+    desc: 'Smidigare hållning: mindre luftmotstånd och rullmotstånd.',
+    levels: [{ cost: 300, text: '40 % mindre luftmotstånd, 10 % mindre rullmotstånd' }, { cost: 550, text: '70 % mindre luftmotstånd, 20 % mindre rullmotstånd' }] },
   { id: 'teleport', name: 'Teleportör', icon: '🌀', pos: { col: -0.5, row: 5 }, requires: { id: 'landing', level: 1 },
     desc: 'Lås upp teleportörer som du kan bygga på kartan. Står du vid en kan du teleportera dig till en annan.',
     levels: [{ cost: 500, text: 'Teleportörer (150 p styck)' }] },
   { id: 'landing', name: 'Mjuk landning', icon: '🪂', pos: { col: -0.5, row: 4 }, requires: { id: 'aero', level: 1 },
-    desc: 'Få fart när du landar efter ett längre hopp.',
-    levels: [{ cost: 550, text: '+2 m/s vid landning' }, { cost: 950, text: '+4 m/s vid landning' }] },
+    desc: 'Landar du efter ett hopp får du +3 m/s fart. Ett visst antal gånger per runda.',
+    levels: [{ cost: 450, text: '4 fartlandningar per runda' }, { cost: 850, text: '8 fartlandningar per runda' }] },
 
   // --- Teknik (höger gren) ---
   { id: 'curve', name: 'Kurvteknik', icon: '↪️', pos: { col: 0.5, row: 2 }, requires: { id: 'wheels', level: 1 },
@@ -57,22 +57,23 @@ export const SKILLS = [
   // --- Vapen (för att slåss mot vättarna i skejtvyn) ---
   { id: 'throw', name: 'Bättre kast', icon: '🌰', pos: { col: 1.5, row: 2 }, requires: { id: 'wheels', level: 1 },
     desc: 'Du börjar med att kasta kottar – inte så farligt. Här kastar du hårdare.',
-    levels: [{ cost: 150, text: '+50 % skada' }, { cost: 320, text: '+100 % skada' }] },
+    levels: [{ cost: 120, text: '+40 % skada, +15 % snabbare' }, { cost: 280, text: '+80 % skada, +30 % snabbare' }] },
   { id: 'sling', name: 'Slangbella', icon: '🪃', pos: { col: 1.5, row: 3 }, requires: { id: 'throw', level: 1 },
     desc: 'Byt kottarna mot en slangbella: snabbare och hårdare skott.',
-    levels: [{ cost: 400, text: 'Slangbella' }] },
+    levels: [{ cost: 350, text: 'Slangbella' }] },
   { id: 'rocket', name: 'Fyrverkeripistol', icon: '🎇', pos: { col: 1.5, row: 4 }, requires: { id: 'sling', level: 1 },
     desc: 'Raketer som exploderar och träffar flera vättar på en gång.',
-    levels: [{ cost: 800, text: 'Fyrverkeripistol' }] },
+    levels: [{ cost: 700, text: 'Fyrverkeripistol' }] },
 ];
 
 // Gubbens vapen i striderna
 export function weaponOf(p) {
   const L = (id) => levelOf(p, id);
-  const w = L('rocket') ? { name: 'Fyrverkeripistol', icon: '🎇', dmg: 4, rate: 1.2, speed: 32, splash: 3.5, color: '#ff8a1f', size: 0.22 }
-    : L('sling') ? { name: 'Slangbella', icon: '🪃', dmg: 2.2, rate: 2.6, speed: 48, splash: 0, color: '#6b5a48', size: 0.1 }
-      : { name: 'Kottar', icon: '🌰', dmg: 1, rate: 1.4, speed: 26, splash: 0, color: '#7a5230', size: 0.16 };
-  w.dmg *= 1 + 0.5 * L('throw');
+  const w = L('rocket') ? { name: 'Fyrverkeripistol', icon: '🎇', dmg: 4.5, rate: 1.1, speed: 32, splash: 3, color: '#ff8a1f', size: 0.22 }
+    : L('sling') ? { name: 'Slangbella', icon: '🪃', dmg: 2.6, rate: 2.6, speed: 48, splash: 0, color: '#6b5a48', size: 0.1 }
+      : { name: 'Kottar', icon: '🌰', dmg: 1.7, rate: 1.6, speed: 28, splash: 0, color: '#7a5230', size: 0.16 };
+  w.dmg *= 1 + 0.4 * L('throw');
+  w.rate *= 1 + 0.15 * L('throw');
   return w;
 }
 
@@ -82,7 +83,7 @@ export function loadProgress() {
   let p = {};
   try { p = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* privat läge */ }
   // nya spelare får några startpoäng så att de kan bygga ett första torn
-  return { points: p.points !== undefined ? p.points : 60, best: p.best || 0, runs: p.runs || 0, skills: p.skills || {}, map: p.map || {}, td: p.td, garage: p.garage };
+  return { points: p.points !== undefined ? p.points : 100, best: p.best || 0, runs: p.runs || 0, skills: p.skills || {}, map: p.map || {}, td: p.td, garage: p.garage };
 }
 
 export function saveProgress(p) {
@@ -124,10 +125,10 @@ export function effects(p) {
     kicks: (L('kick') ? 3 : 0) + 2 * L('moreKicks'),
     kickBoost: 4 + 1.5 * L('strongKick'),           // m/s per skjut
     startBoost: 3 * L('rivstart'),                   // extra m/s i starten
-    rollFactor: [1, 0.75, 0.55, 0.4][L('wheels')],   // rullmotstånd
+    rollFactor: [1, 0.75, 0.55, 0.4][L('wheels')] * [1, 0.9, 0.8][L('aero')], // rullmotstånd
     jumpFactor: 1 + 0.2 * L('highJump'),
-    dragFactor: [1, 0.75, 0.55][L('aero')],
-    landingBoost: 2 * L('landing'),
+    dragFactor: [1, 0.6, 0.3][L('aero')],
+    landingBoosts: 4 * L('landing'),   // antal landningar per runda som ger +3 m/s
     curbLoss: [1, 0.5, 0.15][L('curve')],
     turnLoss: [0.5, 0.25, 0.08][L('carve')],   // fart som tappas i en 90-graderssväng
     downhillFactor: 1 + 0.12 * L('slopeSense'),

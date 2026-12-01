@@ -1226,7 +1226,12 @@ function step(dt) {
     state.air += dt;
     if (state.y <= ground) {
       state.y = ground; state.vy = 0; state.grounded = true;
-      if (state.air > 0.7 && perks.landingBoost) state.speed += perks.landingBoost;
+      // landningsfart (Luft-grenen): högst en gång var 2:a sekund och bara upp till sparkfarten + 6
+      if (state.air > 0.45 && state.boostsLeft > 0) {
+        state.boostsLeft--;
+        state.speed = Math.max(state.speed, Math.min(CFG.maxKickSpeed + 6, state.speed + 3));
+        flash(`Fartlandning! (${state.boostsLeft} kvar)`, 1);
+      }
       if (state.air > 0.9) flash(state.air > 1.6 ? 'Snyggt!' : 'Landat!', 1);
       state.air = 0; state.crouch = 0.7;
     }
@@ -1296,12 +1301,13 @@ function animateRider(dt, steer) {
 //  En vätte på kartan = 15 vättar här. Tornen gör sitt som vanligt (syns om man står nära).
 // ============================================================
 const V3 = {
-  fog: { hp: 1.6, speed: 5, dps: 2.5, scale: 1, color: '#eef3fa' },
-  fast: { hp: 1, speed: 7, dps: 2, scale: 0.8, color: '#ffffff' },
-  heavy: { hp: 5, speed: 3.5, dps: 5, scale: 1.4, color: '#b9c3d6' },
-  boss: { hp: 25, speed: 2.6, dps: 12, scale: 2.4, color: '#6f7d99' },
+  fog: { hp: 1.6, speed: 5, dps: 2, scale: 1, color: '#eef3fa' },
+  fast: { hp: 1, speed: 7, dps: 1.6, scale: 0.8, color: '#ffffff' },
+  heavy: { hp: 5, speed: 3.5, dps: 4, scale: 1.4, color: '#b9c3d6' },
+  boss: { hp: 25, speed: 2.6, dps: 10, scale: 2.4, color: '#6f7d99' },
 };
 const PER_ENEMY = 15;
+const FIGHT_KILL_POINTS = 0.6;
 // profilen nedifrån och upp, så att ytorna vänder utåt (annars blir vättarna svarta)
 const vatteGeo = new THREE.LatheGeometry([[0.5, 0.0], [0.72, 0.12], [0.6, 0.6], [0.55, 1.1], [0.48, 1.5], [0.3, 1.7], [0.001, 1.75]].map(([x, y]) => new THREE.Vector2(x, y)), 14);
 const VMAX = 260;
@@ -1368,7 +1374,7 @@ function startFight() {
   const bi = spot.i, big = spot.route, h = big.HD[bi];
   const lat = Math.max(-(BIG_HW + 12), Math.min(BIG_HW + 12, (state.x - big.X[bi]) * Math.cos(h) - (state.z - big.Z[bi]) * Math.sin(h)));
   fight = {
-    route: big, bi, lat, hp: 100, max: 100, vattar: [], groups: [], pending: [], towerShots: [], lastRelease: -99, shots: [], kills: 0, cd: 0, t: 0,
+    route: big, bi, lat, hp: 100, max: 100, earned: 0, vattar: [], groups: [], pending: [], towerShots: [], lastRelease: -99, shots: [], kills: 0, cd: 0, t: 0,
     yaw: h + Math.PI, pitch: -0.04, weapon: weaponOf(progress), shoot: false, msgShown: false,
   };
   state.speed = 0;
@@ -1404,6 +1410,7 @@ function killVatte(v, byTower = false) {
   v.g.alive--; v.g.done++;
   if (!byTower) {
     fight.kills++;
+    fight.earned += FIGHT_KILL_POINTS; // poäng för varje vätte man själv skjuter
     // en av femton: kartans vätte tar motsvarande skada
     if (v.g.e && v.g.e.hp > 0) v.g.e.hp -= v.g.e.max / PER_ENEMY + 1e-6;
   }
@@ -1535,7 +1542,7 @@ function fightStep(dt) {
     }
     const d = Math.hypot(dx, dz);
     const reach = 1.3 + v.T.scale * 0.4;
-    if (dP < reach && attackers < 5) { f.hp -= v.T.dps * dt; attackers++; v.attack = true; } // nära: den skadar mig
+    if (dP < reach && attackers < 4) { f.hp -= v.T.dps * dt; attackers++; v.attack = true; } // nära: den skadar mig
     else v.attack = false;
     if (d > 0.01 && !(v.attack && dP < reach * 0.8)) { const sp = Math.min(d, v.T.speed * dt); v.x += dx / d * sp; v.z += dz / d * sp; }
     v.y = Math.max(f.route.sea ? 0.05 : -50, world.terrainH(v.x, v.z));
@@ -1651,7 +1658,8 @@ function nearestTowerTo(x, z) {
 
 function endFight(reason) {
   if (!fight) return;
-  const kills = fight.kills, bi = fight.bi, yaw = fight.yaw;
+  const kills = fight.kills, bi = fight.bi, yaw = fight.yaw, earned = Math.floor(fight.earned);
+  progress.points += earned;
   worldMap.fight.end();
   if (worldMap.fight.run) worldMap.fight.finish(); // resten av vågen avgörs på kartan
   const msg = worldMap.fight.message;
@@ -1660,7 +1668,7 @@ function endFight(reason) {
   for (const o of [...fxGroup.children]) fxGroup.remove(o);
   document.body.classList.remove('fighting');
   fightUI.hud.hidden = true; fightUI.cross.hidden = true; fightUI.shoot.hidden = true;
-  const summary = `Du besegrade ${kills} vättar. ${msg ? msg.text : ''}`;
+  const summary = `Du besegrade ${kills} vättar (+${earned} p). ${msg ? msg.text : ''}`;
   const title = reason === 'ko' ? 'Du blev omkullknuffad!' : reason === 'done' ? 'Vågen är över!' : 'Striden avslutad.';
   // efter en strid: tillbaka till kartan
   endRun(reason === 'quit', false, { title, note: summary, toMap: true });
@@ -1837,7 +1845,7 @@ function startRun(opts = {}) {
   perks = effects(progress);
   Object.assign(state, {
     vy: 0, speed: veh.fuel ? 6 : CFG.startSpeed + perks.startBoost, grounded: true, distance: 0, crouch: 0, air: 0,
-    kicksLeft: veh.id === 'skate' ? perks.kicks : 0, kickT: 0, lowTime: 0, kickHinted: false, fuelHinted: false, edgeHinted: false, free: false,
+    kicksLeft: veh.id === 'skate' ? perks.kicks : 0, boostsLeft: veh.id === 'skate' ? perks.landingBoosts : 0, kickT: 0, lowTime: 0, kickHinted: false, fuelHinted: false, edgeHinted: false, free: false,
   });
   // motorcykeln kör fritt; båten börjar i vattnet om man står där
   if (veh.id === 'moto') state.free = true;

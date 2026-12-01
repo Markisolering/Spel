@@ -112,3 +112,25 @@ Android uppdaterar bara en installerad app om den nya APK:n är signerad med **s
 npm install
 npm run serve        # webbappen på http://localhost:8080
 ```
+
+## Balans (mätt med automatiska testkörningar)
+
+Tanken är att olika *builds* ska fungera och att man växlar mellan att tjäna poäng och försvara ön.
+
+| Inkomst | Ungefär |
+| --- | --- |
+| Skejtrunda, ny spelare | ~40 p (45 s) |
+| Skejtrunda, Kraft-grenen | ~200 p (3 min) |
+| Skejtrunda, Teknik-grenen (Poängjägare) | ~140 p (1,5 min) |
+| Strid med rätt vapen för vågen | ~45–50 p/min + skyddar Hemmet |
+| Klarad våg | 5 + 3 × vågnummer, +1 p per vätte |
+
+| Försvar (torn på bra platser) | Klarar ungefär |
+| --- | --- |
+| 100 p | våg 4 |
+| 400 p | våg 8 |
+| 1000 p | våg 12–13 (alla tornsorter ungefär lika bra) |
+| 3000 p | våg 16–21 (blandade torn bäst: vatten blöter, fyrtorn lyser upp) |
+
+Siffrorna finns i `www/ui-map.js` (torn, vättar, vågor), `www/skills.js` (färdigheter, vapen),
+`www/garage.js` (fordon, bensin) och `CFG`/`V3` i `www/game.js` (fysik, strid).
