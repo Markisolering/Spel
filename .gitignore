@@ -1,0 +1,6 @@
+node_modules/
+android/
+*.keystore
+!signing/test.keystore
+*.jks
+.DS_Store

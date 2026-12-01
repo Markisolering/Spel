@@ -1,0 +1,89 @@
+name: Bygg Android-app
+
+# Bygger en ny APK vid varje push till standardbranchen och publicerar den som en GitHub-release.
+# Appen jämför sitt eget byggnummer med senaste releasen och erbjuder uppdatering.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    # Bara standardbranchen (t.ex. main) ger nya releaser.
+    if: github.event_name == 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Installera beroenden
+        run: npm ci
+
+      - name: Stämpla version
+        id: version
+        run: |
+          node scripts/stamp-version.mjs
+          echo "build=$(node -p "require('./www/version.json').build")" >> "$GITHUB_OUTPUT"
+          echo "version=$(node -p "require('./www/version.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Skapa Android-projekt
+        run: |
+          npx cap add android
+          # versionCode måste öka för varje ny APK, annars vägrar Android uppdatera.
+          CODE=$(( ${{ steps.version.outputs.build }} - 1700000000 ))
+          sed -i -E "s/versionCode [0-9]+/versionCode $CODE/; s/versionName \"[^\"]*\"/versionName \"${{ steps.version.outputs.version }}\"/" android/app/build.gradle
+          grep -E "versionCode|versionName" android/app/build.gradle
+
+      - name: Bygg APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Signera APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > release.keystore
+          else
+            # Ingen hemlig nyckel inlagd: använd testnyckeln i repot (se README.md).
+            echo "::warning::Signerar med testnyckeln i signing/test.keystore. Lägg in egna secrets för en hemlig nyckel."
+            cp signing/test.keystore release.keystore
+            KEYSTORE_PASSWORD=spel-test
+            KEY_ALIAS=spel
+            export KEYSTORE_PASSWORD
+          fi
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks release.keystore --ks-pass env:KEYSTORE_PASSWORD \
+            --ks-key-alias "$KEY_ALIAS" --key-pass env:KEYSTORE_PASSWORD --out spel.apk aligned.apk
+          "$BT/apksigner" verify spel.apk
+          rm release.keystore
+
+      - name: Publicera release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_MSG: ${{ github.event.head_commit.message || 'manuellt bygge' }}
+        run: |
+          TAG="build-${{ steps.version.outputs.build }}"
+          gh release create "$TAG" spel.apk \
+            --target "$GITHUB_SHA" \
+            --title "Spel ${{ steps.version.outputs.version }} (bygge ${{ steps.version.outputs.build }})" \
+            --notes "Automatiskt bygge från ${GITHUB_SHA::7}: $COMMIT_MSG" \
+            --latest

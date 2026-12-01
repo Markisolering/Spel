@@ -1,0 +1,73 @@
+# Spel
+
+Ett mobilspel för Android, byggt steg för steg. Just nu finns bara **app-skalet**:
+en webbapp som går att installera, en Android-app (APK) och en knapp som uppdaterar
+appen till senaste versionen.
+
+## Så hänger det ihop
+
+```
+GitHub-repo (standardbranchen)
+   │
+   ├── Netlify ──────────► webbappen (PWA) på din Netlify-adress
+   │                        • öppna i mobilens webbläsare → "Installera som app"
+   │                        • Meny → "Sök efter uppdatering" hämtar ny version
+   │
+   └── GitHub Actions ───► ny APK under Releases vid varje push
+                            • Android-appen: Meny → "Sök efter uppdatering"
+                              laddar ned nya APK:n, du trycker Installera
+```
+
+Båda varianterna kollar också själva efter uppdatering när appen startas, och visar
+en gul ruta längst ned när en ny version finns.
+
+## Mappar och filer
+
+| Sökväg | Vad |
+| --- | --- |
+| `www/` | Själva appen (det som visas). Allt spelinnehåll hamnar här. |
+| `www/game.js` | **Spelet.** Just nu en platshållare som ritar ringar där du trycker. |
+| `www/app.js` | App-skalet: meny, versionsinfo och uppdateringslogik. |
+| `www/sw.js` | Service worker: offline-stöd och uppdateringar för webbappen. Lägg till nya filer i listan `ASSETS`. |
+| `scripts/stamp-version.mjs` | Ger varje bygge ett unikt byggnummer (commit-tiden). |
+| `netlify.toml` | Inställningar för Netlify. |
+| `.github/workflows/android.yml` | Bygger och publicerar APK:n. |
+| `capacitor.config.json` | Inställningar för Android-appen (namn, app-id). |
+
+Versionsnumret (t.ex. `0.1.0`) ändras i `package.json`. Byggnumret sätts automatiskt.
+
+## Koppla Netlify
+
+1. På Netlify: **Add new site → Import an existing project → GitHub** och välj `markisolering/spel`.
+2. Allt annat läses från `netlify.toml` (bygg-kommando och publiceringsmapp `www`). Tryck **Deploy**.
+3. Öppna adressen på telefonen i Chrome → Meny i appen → **Installera som app**.
+
+## Android-appen
+
+* Varje push till standardbranchen bygger en ny APK och lägger den under **Releases** i GitHub.
+* Senaste APK:n finns alltid på
+  `https://github.com/markisolering/spel/releases/latest/download/spel.apk`
+  (webbappen visar en länk till den när den öppnas på en Android-telefon).
+* Första gången: ladda ned filen och tillåt installation från webbläsaren när Android frågar.
+
+### Signering (viktigt)
+
+Android uppdaterar bara en installerad app om den nya APK:n är signerad med **samma nyckel**.
+
+* Utan inställningar signeras APK:n med testnyckeln `signing/test.keystore`, som ligger i
+  repot. Det duger för test, men eftersom repot är publikt kan vem som helst använda den nyckeln.
+* Innan spelet delas med andra: skapa en egen nyckel och lägg in den som secrets i GitHub
+  (**Settings → Secrets and variables → Actions**):
+  * `ANDROID_KEYSTORE_BASE64`: nyckelfilen base64-kodad
+  * `ANDROID_KEYSTORE_PASSWORD`: lösenordet
+  * `ANDROID_KEY_ALIAS`: aliaset
+
+  Efter bytet måste appen avinstalleras och installeras om en gång. Spara nyckeln säkert:
+  tappar du den måste alla installera om appen igen.
+
+## Köra lokalt
+
+```bash
+npm install
+npm run serve        # webbappen på http://localhost:8080
+```

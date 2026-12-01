@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Spel</title>
+  <meta name="description" content="Mobilspel under utveckling">
+  <meta name="theme-color" content="#14161f">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="build.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Spel</h1>
+    <button id="menuBtn" class="icon-btn" aria-label="Meny" aria-expanded="false" aria-controls="menu">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span id="menuDot" class="dot" hidden></span>
+    </button>
+  </header>
+
+  <main id="stage">
+    <canvas id="game"></canvas>
+  </main>
+
+  <!-- Visas automatiskt när en ny version hittas -->
+  <div id="updateBanner" class="banner" hidden>
+    <span id="updateBannerText">En ny version finns.</span>
+    <button id="updateBannerBtn" class="btn btn-small">Uppdatera</button>
+  </div>
+
+  <div id="menuBackdrop" class="backdrop" hidden></div>
+  <section id="menu" class="sheet" hidden aria-label="Meny">
+    <div class="sheet-handle"></div>
+    <h2>Om appen</h2>
+    <dl class="info">
+      <dt>Version</dt><dd id="versionText">–</dd>
+      <dt>Bygge</dt><dd id="buildText">–</dd>
+      <dt>Körs som</dt><dd id="platformText">–</dd>
+    </dl>
+
+    <button id="updateBtn" class="btn">Sök efter uppdatering</button>
+    <p id="updateStatus" class="status" role="status" aria-live="polite"></p>
+
+    <button id="installBtn" class="btn btn-ghost" hidden>Installera som app</button>
+    <a id="apkLink" class="btn btn-ghost" hidden>Ladda ned Android-app (APK)</a>
+  </section>
+
+  <script src="game.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

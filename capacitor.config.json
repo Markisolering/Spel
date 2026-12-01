@@ -1,0 +1,8 @@
+{
+  "appId": "se.markisolering.spel",
+  "appName": "Spel",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  }
+}
