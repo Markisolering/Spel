@@ -482,6 +482,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     onChange && onChange();
   }
 
+  function closePanel() { sel = null; message = null; linkFrom = null; renderPanel(); }
   function renderPanel() {
     if (td.manual && (!td.towers[td.manual] || !atTower(td.manual))) { td.manual = null; aim = null; } // har flyttat iväg
     let html = '';
@@ -564,8 +565,10 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       }
     }
     if (sel && isDev()) html += `<div class="spanel-dev"><span>Utvecklare</span><button class="btn btn-ghost" data-devmove>📍 Flytta hit</button></div>`;
+    if (html) html = `<button class="spanel-close" data-close aria-label="Stäng">✕</button>` + html;
     panel.innerHTML = html;
     panel.hidden = !html;
+    panel.querySelector('[data-close]')?.addEventListener('click', closePanel);
     panel.querySelector('[data-devmove]')?.addEventListener('click', () => {
       const o = QOFF[sel.q];
       td.px = sel.c + o[0]; td.py = sel.r + o[1];
@@ -743,6 +746,8 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       saveProgress(progress);
       return res;
     },
+    // stäng rutan nederst (✕ eller bakåtknappen); true om den var öppen
+    closePanel() { const open = !panel.hidden; if (open) closePanel(); return open; },
     // visa ett meddelande på kartan (t.ex. efter en strid)
     notify(text, won = true) { message = { won, text }; sel = null; },
     // strid i skejtvyn: vågen körs i bakgrunden och vättarna stannar där jag står

@@ -1946,7 +1946,8 @@ window.addEventListener('app-back', () => {
   if (current === 'play') pauseGame();
   else if (current === 'pause') resumeGame();
   else if (current === 'skills') show(skillsReturn);
-  else if (current === 'map' || current === 'garage') show('menu');
+  else if (current === 'map') { if (!worldMap.closePanel()) show('menu'); }
+  else if (current === 'garage') show('menu');
   else if (current === 'over') { mode = 'menu'; show('menu'); }
   else if (window.appExit) window.appExit();
 });

@@ -349,3 +349,9 @@ body.fighting #btnJump, body.fighting #btnKick, body.fighting .hint { display: n
 .g-where { margin: 4px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--surface); font-size: 14px; }
 .g-note { color: var(--muted); font-size: 12px; text-align: right; max-width: 90px; }
 .link-x { border: 0; background: var(--surface-2); color: var(--text); border-radius: 8px; padding: 0 6px; margin-left: 2px; font-size: 12px; }
+.spanel { position: relative; }
+.spanel-close {
+  position: absolute; top: 8px; right: 10px; z-index: 1; width: 36px; height: 36px; border: 0; border-radius: 50%;
+  background: var(--surface-2); color: var(--text); font: 700 16px system-ui, sans-serif; cursor: pointer;
+}
+.spanel .spanel-head { padding-right: 40px; }
