@@ -1,48 +1,52 @@
-// Färdighetsträd och sparade framsteg (poäng, köpta färdigheter, bästa sträcka).
-// Lägg till nya färdigheter i SKILLS. "requires" anger vilken färdighet (och nivå)
-// som måste vara upplåst först – det är det som bildar trädet.
+// Färdighetsträd och sparade framsteg (poäng, köpta färdigheter, världskartan).
+//
+// Trädet växer nedifrån och upp. "pos" anger platsen: col = kolumn (-1 vänster, 0 mitten,
+// 1 höger), row = rad nedifrån (0 = roten). "requires" anger vilken färdighet (och nivå)
+// som måste vara upplåst först. Lägg till nya färdigheter här och använd dem i effects().
 
 export const POINTS_PER_METER = 0.1; // 1 poäng per 10 meter
 
 export const SKILLS = [
-  {
-    id: 'kick',
-    name: 'Försiktiga skjut',
-    icon: '🦶',
+  // --- stammen ---
+  { id: 'kick', name: 'Försiktiga skjut', icon: '🦶', pos: { col: 0, row: 0 }, requires: null,
     desc: 'Ta några försiktiga skjut med foten för att få lite fart. Tryck på Skjut-knappen.',
-    levels: [{ cost: 60, text: '3 skjut per runda' }],
-    requires: null,
-  },
-  {
-    id: 'wheels',
-    name: 'Bättre hjul',
-    icon: '🛞',
+    levels: [{ cost: 60, text: '3 skjut per runda' }] },
+  { id: 'wheels', name: 'Bättre hjul', icon: '🛞', pos: { col: 0, row: 1 }, requires: { id: 'kick', level: 1 },
     desc: 'Brädan rullar lättare och tappar mindre fart.',
-    levels: [
-      { cost: 120, text: '25 % mindre rullmotstånd' },
-      { cost: 260, text: '45 % mindre rullmotstånd' },
-      { cost: 480, text: '60 % mindre rullmotstånd' },
-    ],
-    requires: { id: 'kick', level: 1 },
-  },
-  {
-    id: 'jump',
-    name: 'Högre hopp',
-    icon: '⤴️',
-    desc: 'Kommer snart.',
-    levels: [],
-    soon: true,
-    requires: { id: 'wheels', level: 1 },
-  },
-  {
-    id: 'push',
-    name: 'Starkare skjut',
-    icon: '💨',
-    desc: 'Kommer snart.',
-    levels: [],
-    soon: true,
-    requires: { id: 'wheels', level: 1 },
-  },
+    levels: [{ cost: 120, text: '25 % mindre rullmotstånd' }, { cost: 260, text: '45 % mindre rullmotstånd' }, { cost: 480, text: '60 % mindre rullmotstånd' }] },
+
+  // --- Kraft (vänster gren) ---
+  { id: 'strongKick', name: 'Starkare skjut', icon: '💪', pos: { col: -1, row: 2 }, requires: { id: 'wheels', level: 1 },
+    desc: 'Varje skjut ger mer fart.',
+    levels: [{ cost: 200, text: '+1,5 m/s per skjut' }, { cost: 400, text: '+3 m/s per skjut' }] },
+  { id: 'moreKicks', name: 'Fler skjut', icon: '🔁', pos: { col: -1, row: 3 }, requires: { id: 'strongKick', level: 1 },
+    desc: 'Fler skjut att använda varje runda.',
+    levels: [{ cost: 350, text: '+2 skjut per runda' }, { cost: 650, text: '+4 skjut per runda' }] },
+  { id: 'rivstart', name: 'Rivstart', icon: '🚀', pos: { col: -1, row: 4 }, requires: { id: 'moreKicks', level: 1 },
+    desc: 'En kraftigare knuff när rundan börjar.',
+    levels: [{ cost: 600, text: '+3 m/s i starten' }, { cost: 1000, text: '+6 m/s i starten' }] },
+
+  // --- Luft (mitten) ---
+  { id: 'highJump', name: 'Högre hopp', icon: '⤴️', pos: { col: 0, row: 2 }, requires: { id: 'wheels', level: 1 },
+    desc: 'Hoppa högre och längre.',
+    levels: [{ cost: 180, text: '+20 % hopphöjd' }, { cost: 380, text: '+40 % hopphöjd' }] },
+  { id: 'aero', name: 'Aerodynamik', icon: '🌬️', pos: { col: 0, row: 3 }, requires: { id: 'highJump', level: 1 },
+    desc: 'Smidigare hållning: mindre luftmotstånd i hög fart.',
+    levels: [{ cost: 320, text: '25 % mindre luftmotstånd' }, { cost: 600, text: '45 % mindre luftmotstånd' }] },
+  { id: 'landing', name: 'Mjuk landning', icon: '🪂', pos: { col: 0, row: 4 }, requires: { id: 'aero', level: 1 },
+    desc: 'Få fart när du landar efter ett längre hopp.',
+    levels: [{ cost: 550, text: '+2 m/s vid landning' }, { cost: 950, text: '+4 m/s vid landning' }] },
+
+  // --- Teknik (höger gren) ---
+  { id: 'curve', name: 'Kurvteknik', icon: '↪️', pos: { col: 1, row: 2 }, requires: { id: 'wheels', level: 1 },
+    desc: 'Tappa mindre fart när du nuddar kantstenen.',
+    levels: [{ cost: 160, text: 'Halva farttappet' }, { cost: 340, text: 'Nästan inget farttapp' }] },
+  { id: 'slopeSense', name: 'Backkänsla', icon: '⛰️', pos: { col: 1, row: 3 }, requires: { id: 'curve', level: 1 },
+    desc: 'Få ut mer fart av nedförsbackarna.',
+    levels: [{ cost: 380, text: '+12 % fart i nedförsbackar' }, { cost: 700, text: '+24 % fart i nedförsbackar' }] },
+  { id: 'pointHunter', name: 'Poängjägare', icon: '⭐', pos: { col: 1, row: 4 }, requires: { id: 'slopeSense', level: 1 },
+    desc: 'Mer poäng för varje meter.',
+    levels: [{ cost: 700, text: '+20 % poäng' }, { cost: 1200, text: '+40 % poäng' }] },
 ];
 
 const KEY = 'spel.progress';
@@ -50,7 +54,7 @@ const KEY = 'spel.progress';
 export function loadProgress() {
   let p = {};
   try { p = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* privat läge */ }
-  return { points: p.points || 0, best: p.best || 0, runs: p.runs || 0, skills: p.skills || {} };
+  return { points: p.points || 0, best: p.best || 0, runs: p.runs || 0, skills: p.skills || {}, map: p.map || {} };
 }
 
 export function saveProgress(p) {
@@ -58,14 +62,15 @@ export function saveProgress(p) {
 }
 
 export const levelOf = (p, id) => p.skills[id] || 0;
+export const skillById = (id) => SKILLS.find((s) => s.id === id);
+export const isLocked = (p, s) => !!(s.requires && levelOf(p, s.requires.id) < s.requires.level);
 
 export function canUnlock(p, skill) {
-  if (skill.soon) return { ok: false, why: 'Kommer snart' };
   const lvl = levelOf(p, skill.id);
-  if (lvl >= skill.levels.length) return { ok: false, why: 'Max' };
-  if (skill.requires && levelOf(p, skill.requires.id) < skill.requires.level) return { ok: false, why: 'Låst' };
+  if (lvl >= skill.levels.length) return { ok: false, why: 'max' };
+  if (isLocked(p, skill)) return { ok: false, why: 'locked' };
   const cost = skill.levels[lvl].cost;
-  if (p.points < cost) return { ok: false, why: `${cost} p`, cost };
+  if (p.points < cost) return { ok: false, why: 'points', cost };
   return { ok: true, cost };
 }
 
@@ -78,12 +83,25 @@ export function unlock(p, skill) {
   return true;
 }
 
+// Utvecklarläge: sätt nivå fritt (utan kostnad eller krav)
+export function setLevel(p, skill, level) {
+  p.skills[skill.id] = Math.max(0, Math.min(skill.levels.length, level));
+  saveProgress(p);
+}
+
 // Vad färdigheterna gör i spelet
 export function effects(p) {
-  const wheels = levelOf(p, 'wheels');
+  const L = (id) => levelOf(p, id);
   return {
-    kicks: levelOf(p, 'kick') ? 3 : 0,
-    kickBoost: 4,                           // m/s per skjut
-    rollFactor: [1, 0.75, 0.55, 0.4][wheels], // rullmotstånd
+    kicks: (L('kick') ? 3 : 0) + 2 * L('moreKicks'),
+    kickBoost: 4 + 1.5 * L('strongKick'),           // m/s per skjut
+    startBoost: 3 * L('rivstart'),                   // extra m/s i starten
+    rollFactor: [1, 0.75, 0.55, 0.4][L('wheels')],   // rullmotstånd
+    jumpFactor: 1 + 0.2 * L('highJump'),
+    dragFactor: [1, 0.75, 0.55][L('aero')],
+    landingBoost: 2 * L('landing'),
+    curbLoss: [1, 0.5, 0.15][L('curve')],
+    downhillFactor: 1 + 0.12 * L('slopeSense'),
+    pointsFactor: 1 + 0.2 * L('pointHunter'),
   };
 }

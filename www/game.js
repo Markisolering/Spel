@@ -9,7 +9,9 @@ import { createSky } from './sky.js';
 import { createRider } from './rider.js';
 import { createPost } from './post.js';
 import { createWorld, HW, FLAT, STEP, LANES } from './world.js';
-import { SKILLS, POINTS_PER_METER, loadProgress, saveProgress, levelOf, canUnlock, unlock, effects } from './skills.js';
+import { POINTS_PER_METER, loadProgress, saveProgress, effects } from './skills.js';
+import { createSkillTree } from './ui-skills.js';
+import { createWorldMap } from './ui-map.js';
 
 // ============================================================
 //  Inställningar (lätta att skruva på)
@@ -741,7 +743,7 @@ function step(dt) {
 
   if (input.jumpQueued) {
     input.jumpQueued = false;
-    if (state.grounded) { state.vy = CFG.jumpSpeed; state.grounded = false; state.crouch = 1; }
+    if (state.grounded) { state.vy = CFG.jumpSpeed * perks.jumpFactor; state.grounded = false; state.crouch = 1; }
   }
   // skjut med foten (färdighet)
   if (input.kickQueued) {
@@ -771,15 +773,16 @@ function step(dt) {
   if (Math.abs(d) > lim) {
     state.x = RS.x + Math.sign(d) * lim * len;
     state.heading = RS.heading + Math.sign(d) * 0.12;
-    state.speed -= state.speed * 1.5 * dt;
+    state.speed -= state.speed * 1.5 * perks.curbLoss * dt;
   }
 
   const ground = RS.y + 0.02;
   if (state.grounded) {
     const ahead = curPiece.sample(state.z + fz, RA).y + 0.02;
     // backar: nedför ger fart, uppför bromsar. Rullmotstånd och luftmotstånd bromsar alltid.
-    state.speed -= (ahead - ground) * CFG.slopeEffect * dt;
-    if (state.speed > 0) state.speed -= (CFG.rollFriction * perks.rollFactor + CFG.drag * state.speed * state.speed) * dt;
+    const slope = ahead - ground;
+    state.speed -= slope * CFG.slopeEffect * (slope < 0 ? perks.downhillFactor : 1) * dt;
+    if (state.speed > 0) state.speed -= (CFG.rollFriction * perks.rollFactor + CFG.drag * perks.dragFactor * state.speed * state.speed) * dt;
     const vyGround = (ground - state.y) / dt;
     if (vyGround < state.vy - CFG.gravity * dt * 6 && state.speed > 20) {
       state.grounded = false;
@@ -794,6 +797,7 @@ function step(dt) {
     state.air += dt;
     if (state.y <= ground) {
       state.y = ground; state.vy = 0; state.grounded = true;
+      if (state.air > 0.7 && perks.landingBoost) state.speed += perks.landingBoost;
       if (state.air > 0.9) flash(state.air > 1.6 ? 'Snyggt!' : 'Landat!', 1);
       state.air = 0; state.crouch = 0.7;
     }
@@ -923,14 +927,15 @@ for (let i = 0; i < 60 && updateProps(20) > 0; i++); // fyll världen direkt vid
 let mode = 'menu';
 let freshWorld = true; // världen vid start är oanvänd och kan spelas direkt
 const $ = (id) => document.getElementById(id);
-const screens = { menu: $('screenMenu'), pause: $('screenPause'), over: $('screenOver'), skills: $('screenSkills') };
+const screens = { menu: $('screenMenu'), pause: $('screenPause'), over: $('screenOver'), skills: $('screenSkills'), map: $('screenMap') };
 let skillsReturn = 'menu';
 
 function show(name) {
   for (const [k, el] of Object.entries(screens)) if (el) el.hidden = k !== name;
   document.body.className = `mode-${name === 'play' ? 'play' : 'menu'}`;
   if (name === 'menu') { $('menuPoints').textContent = progress.points; $('menuBest').textContent = `${progress.best} m`; }
-  if (name === 'skills') renderSkills();
+  if (name === 'skills') { $('skillPoints').textContent = progress.points; skillTree.render(); }
+  if (name === 'map') { $('mapPoints').textContent = progress.points; worldMap.render(); }
 }
 
 function updateKickButton() {
@@ -963,7 +968,7 @@ function startRun() {
   freshWorld = false;
   perks = effects(progress);
   Object.assign(state, {
-    vy: 0, speed: CFG.startSpeed, grounded: true, distance: 0, crouch: 0, air: 0,
+    vy: 0, speed: CFG.startSpeed + perks.startBoost, grounded: true, distance: 0, crouch: 0, air: 0,
     kicksLeft: perks.kicks, kickT: 0, lowTime: 0, kickHinted: false,
   });
   updateKickButton();
@@ -979,7 +984,7 @@ function resumeGame() { mode = 'play'; last = performance.now(); show('play'); }
 function endRun(quit) {
   if (mode !== 'play' && mode !== 'pause') return;
   const meters = Math.floor(state.distance);
-  const gain = Math.floor(meters * POINTS_PER_METER);
+  const gain = Math.floor(meters * POINTS_PER_METER * perks.pointsFactor);
   progress.points += gain;
   progress.runs++;
   if (meters > progress.best) progress.best = meters;
@@ -992,54 +997,30 @@ function endRun(quit) {
   show('over');
 }
 
-function renderSkills() {
-  $('skillPoints').textContent = progress.points;
-  const tree = $('skillTree');
-  tree.innerHTML = '';
-  // rader efter djup i trädet
-  const depth = (s) => (s.requires ? 1 + depth(SKILLS.find((x) => x.id === s.requires.id)) : 0);
-  const rows = [];
-  for (const s of SKILLS) (rows[depth(s)] ||= []).push(s);
-  rows.forEach((row, i) => {
-    if (i > 0) {
-      const link = document.createElement('div');
-      link.className = `tree-link${row.length > 1 ? ' split' : ''}`;
-      tree.appendChild(link);
-    }
-    const rowEl = document.createElement('div');
-    rowEl.className = 'tree-row';
-    for (const s of row) {
-      const lvl = levelOf(progress, s.id), max = s.levels.length;
-      const c = canUnlock(progress, s);
-      const locked = s.soon || (s.requires && levelOf(progress, s.requires.id) < s.requires.level);
-      const node = document.createElement('div');
-      node.className = `node${lvl > 0 ? ' owned' : ''}${locked ? ' locked' : ''}`;
-      const next = lvl < max ? s.levels[lvl].text : 'Fullt uppgraderad';
-      node.innerHTML = `
-        <div class="node-head"><span class="node-icon">${s.icon}</span>
-          <div><div class="node-name">${s.name}</div>
-          <div class="node-level">${s.soon ? 'Kommer snart' : `Nivå ${lvl}/${max}`}</div></div></div>
-        <p>${s.desc}</p>
-        ${s.soon ? '' : `<p class="next">${lvl < max ? 'Nästa: ' : ''}${next}</p>`}`;
-      if (!s.soon && lvl < max) {
-        const b = document.createElement('button');
-        b.className = 'btn';
-        b.disabled = !c.ok;
-        b.textContent = c.ok ? `Lås upp · ${c.cost} p` : locked ? 'Låst' : `Behöver ${s.levels[lvl].cost} p`;
-        b.addEventListener('click', () => { if (unlock(progress, s)) renderSkills(); });
-        node.appendChild(b);
-      }
-      rowEl.appendChild(node);
-    }
-    tree.appendChild(rowEl);
-  });
-}
+// utvecklarläge (från Inställningar → Utvecklare)
+let devMode = false;
+try { devMode = !!JSON.parse(localStorage.getItem('spel.settings') || '{}').dev; } catch { /* ignoreras */ }
+window.addEventListener('spel-settings', (ev) => {
+  devMode = !!(ev.detail && ev.detail.dev);
+  if (!screens.skills.hidden) skillTree.render();
+});
+
+const skillTree = createSkillTree({
+  container: $('skillTree'), panel: $('skillPanel'), progress, isDev: () => devMode,
+  onChange: () => { $('skillPoints').textContent = progress.points; perks = effects(progress); },
+});
+const worldMap = createWorldMap({
+  scroller: $('mapScroll'), panel: $('mapPanel'), progress,
+  onChange: () => { $('mapPoints').textContent = progress.points; },
+});
 
 $('btnStart').addEventListener('click', startRun);
 $('btnAgain').addEventListener('click', startRun);
 $('btnSkills').addEventListener('click', () => { skillsReturn = 'menu'; show('skills'); });
 $('btnOverSkills').addEventListener('click', () => { skillsReturn = 'over'; show('skills'); });
 $('btnSkillsBack').addEventListener('click', () => show(skillsReturn));
+$('btnMap').addEventListener('click', () => show('map'));
+$('btnMapBack').addEventListener('click', () => show('menu'));
 $('btnToMenu').addEventListener('click', () => { mode = 'menu'; show('menu'); });
 $('btnResume').addEventListener('click', resumeGame);
 $('btnQuit').addEventListener('click', () => endRun(true));

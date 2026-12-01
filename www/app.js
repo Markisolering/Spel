@@ -38,7 +38,7 @@ window.appMenu = { open: () => openMenu(true), close: () => openMenu(false) };
 ui.backdrop.addEventListener('click', () => openMenu(false));
 
 // ---------- Flikar och grafikinställningar ----------
-const tabs = [[$('tabGfx'), $('panelGfx')], [$('tabAbout'), $('panelAbout')]];
+const tabs = [[$('tabGfx'), $('panelGfx')], [$('tabDev'), $('panelDev')], [$('tabAbout'), $('panelAbout')]];
 tabs.forEach(([tab]) => tab && tab.addEventListener('click', () => {
   tabs.forEach(([t, p]) => { const on = t === tab; t.setAttribute('aria-selected', String(on)); p.hidden = !on; });
 }));
@@ -55,6 +55,11 @@ const linesSwitch = $('setLines');
 if (linesSwitch) {
   linesSwitch.checked = settings.lines !== false;
   linesSwitch.addEventListener('change', () => { settings.lines = linesSwitch.checked; saveSettings(settings); });
+}
+const devSwitch = $('setDev');
+if (devSwitch) {
+  devSwitch.checked = !!settings.dev;
+  devSwitch.addEventListener('change', () => { settings.dev = devSwitch.checked; saveSettings(settings); });
 }
 
 // ---------- Versionsinfo ----------

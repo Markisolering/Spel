@@ -56,6 +56,7 @@
       </div>
       <button id="btnStart" class="btn">Starta</button>
       <button id="btnSkills" class="btn btn-ghost">Färdigheter</button>
+      <button id="btnMap" class="btn btn-ghost">Världskarta</button>
       <button class="btn btn-ghost js-settings">Inställningar</button>
     </div>
   </div>
@@ -92,7 +93,21 @@
       <h2>Färdigheter</h2>
       <span class="points-pill"><strong id="skillPoints">0</strong> p</span>
     </div>
-    <div id="skillTree" class="tree"></div>
+    <div class="skills-body"><div id="skillTree" class="tree"></div></div>
+    <div id="skillPanel" class="spanel"></div>
+  </div>
+
+  <!-- Världskarta -->
+  <div id="screenMap" class="screen screen-skills" hidden>
+    <div class="skills-head">
+      <button id="btnMapBack" class="icon-btn" aria-label="Tillbaka">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg>
+      </button>
+      <h2>Världskarta</h2>
+      <span class="points-pill"><strong id="mapPoints">0</strong> p</span>
+    </div>
+    <div id="mapScroll" class="map-scroll"></div>
+    <div id="mapPanel" class="spanel"></div>
   </div>
 
   <!-- Visas automatiskt när en ny version hittas -->
@@ -106,6 +121,7 @@
     <div class="sheet-handle"></div>
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" id="tabGfx" aria-selected="true" aria-controls="panelGfx">Grafik</button>
+      <button class="tab" role="tab" id="tabDev" aria-selected="false" aria-controls="panelDev">Utvecklare</button>
       <button class="tab" role="tab" id="tabAbout" aria-selected="false" aria-controls="panelAbout">Om appen</button>
     </div>
 
@@ -116,6 +132,16 @@
           <small>Tuschlinjer, skisstreck och skraffering</small>
         </span>
         <input type="checkbox" id="setLines" class="switch" checked>
+      </label>
+    </div>
+
+    <div id="panelDev" role="tabpanel" aria-labelledby="tabDev" hidden>
+      <label class="setting">
+        <span>
+          <strong>Utvecklarläge</strong>
+          <small>Höj och sänk färdigheter gratis och ge dig själv poäng</small>
+        </span>
+        <input type="checkbox" id="setDev" class="switch">
       </label>
     </div>
 
