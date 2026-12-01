@@ -160,4 +160,12 @@ export function pathPos(d, out) {
 }
 export const homeKey = () => cellName(PATH.home.c, PATH.home.r);
 export const buildable = (c, r) => !PATH.set.has(cellName(c, r)) && terrainOf(c, r) !== 'peak';
+// Garage (där motorfordonen står): i Hemmet, Skogsby och Hamnstad
+export const GARAGES = [
+  { id: 'home', name: 'Hemmet', get c() { return PATH.home.c; }, get r() { return PATH.home.r; }, dx: 0.3, dy: -0.25 },
+  { id: 'skog', name: 'Skogsby', c: 3, r: 6, dx: 0.3, dy: 0.25 },
+  { id: 'hamn', name: 'Hamnstad', c: 9, r: 11, dx: 0.3, dy: 0.25 },
+];
+export const garageXY = (gar) => ({ x: gar.c + 0.5 + gar.dx, y: gar.r + 0.5 + gar.dy });
+export const garageNear = (px, py, radius = 0.45) => GARAGES.find((gar) => { const p = garageXY(gar); return Math.hypot(p.x - px, p.y - py) < radius; }) || null;
 export const townAt = (cx, cy, radius = 0.7) => TOWNS.find((t) => Math.hypot(t.c + 0.5 - cx, t.r + 0.5 - cy) < radius) || null;

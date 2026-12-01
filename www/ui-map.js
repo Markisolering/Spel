@@ -6,7 +6,7 @@ import { rng } from './textures.js';
 import { saveProgress } from './skills.js';
 import { loadRoadStore, roadPolylines } from './roads.js';
 
-import { QOFF, QNAME, towerXY, TOWNS } from './mapdata.js';
+import { QOFF, QNAME, towerXY, TOWNS, GARAGES, garageXY } from './mapdata.js';
 import { COLS, ROWS, CELL, MARGIN, M_PER_CELL, LETTERS, cellName, parseCell, TERRAIN, noise, noise2, W, H, height, terrainAt, terrainOf, isWater, inside, PATH, pathPos, homeKey, buildable } from './mapdata.js';
 export { COLS, ROWS, CELL, MARGIN, cellName, terrainOf };
 
@@ -364,6 +364,13 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       const o = QOFF[sel.q];
       g.strokeRect((sel.c + o[0] - 0.25) * CELL + 1.5, (sel.r + o[1] - 0.25) * CELL + 1.5, CELL / 2 - 3, CELL / 2 - 3);
     }
+    // garage
+    for (const gar of GARAGES) {
+      const p = garageXY(gar);
+      g.fillStyle = '#fff8e8'; g.strokeStyle = '#2a2018'; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(X(p.x), X(p.y), 9, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.font = '11px system-ui, sans-serif'; g.fillText('🔧', X(p.x), X(p.y) + 1);
+    }
     // städernas namn
     g.font = '600 10px system-ui, sans-serif'; g.fillStyle = '#3b2a18';
     for (const t of TOWNS) g.fillText(t.name, X(t.c + 0.5), X(t.r + 0.95));
@@ -419,6 +426,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     } else {
       const key = sel.key, cell = cellName(sel.c, sel.r), t = terrainOf(sel.c, sel.r), tw = towerAt(key);
       const where = `Ruta ${cell}, ${QNAME[sel.q]}`;
+      const garageHere = () => GARAGES.find((gg) => { const gp = garageXY(gg); return Math.floor(gp.x) === sel.c && Math.floor(gp.y) === sel.r && (gp.x - sel.c < 0.5 ? 0 : 1) + (gp.y - sel.r < 0.5 ? 0 : 2) === sel.q && !tw; });
       const head = (icon, title, sub) => `<div class="spanel-head"><span class="spanel-icon">${icon}</span><div><strong>${title}</strong><div class="spanel-lvl">${sub}</div></div></div>`;
       if (tw && !tw.built) {
         const T = TOWERS[tw.type], m = metersTo(key);
@@ -435,6 +443,13 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
         if (tw.lvl < 3) html += `<button class="btn" data-up ${progress.points >= T.cost[tw.lvl] ? '' : 'disabled'}>Uppgradera · ${T.cost[tw.lvl]} p</button>`;
         else html += '<p class="spanel-note">Max nivå ✓</p>';
         html += `<button class="btn btn-ghost" data-sell>Sälj · +${Math.floor(spent / 2)} p</button></div>`;
+      } else if (garageHere()) {
+        const gar = garageHere(), gp = garageXY(gar), G = progress.garage || { at: {}, sel: 'skate' };
+        const parked = Object.entries(G.at || {}).filter(([, gid]) => gid === gar.id).map(([id]) => ({ moto: '🏍️ Krossmotorcykel', boat: '🚤 Amfibiebåt' })[id]);
+        const dist = Math.hypot(gp.x - td.px, gp.y - td.py) * M_PER_CELL;
+        html += head('🔧', `Garaget i ${gar.name}`, `Ruta ${cell}`) + `<p>Här kan du byta fordon. ${parked.length ? `Här står: ${parked.join(', ')}.` : 'Inga fordon står här just nu.'}</p>`;
+        html += dist < 450 ? '<p class="spanel-note">Du är här – byt fordon i Garaget (huvudmenyn).</p>'
+          : `<button class="btn" data-gogarage="${gar.id}">Åk dit · ${fmtDist(dist)}</button>`;
       } else if (cell === homeKey()) {
         html += head('🏰', 'Hemmet', `Ruta ${cell}`) + `<p>Hit vill dimvättarna. Hemmet har ${td.lives} av ${LIVES} hjärtan.</p>`;
       } else if (PATH.set.has(cell)) {
@@ -455,6 +470,10 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     panel.hidden = !html;
     const commit = () => { saveProgress(progress); onChange && onChange(); renderPanel(); };
     panel.querySelector('[data-skate]')?.addEventListener('click', () => onSkate && onSkate());
+    panel.querySelector('[data-gogarage]')?.addEventListener('click', (ev) => {
+      const gar = GARAGES.find((gg) => gg.id === ev.currentTarget.dataset.gogarage), gp = garageXY(gar);
+      onJourney && onJourney({ kind: 'garage', key: null, name: gar.name, x: gp.x * M_PER_CELL, z: gp.y * M_PER_CELL });
+    });
     panel.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => {
       const T = TOWERS[b.dataset.buy];
       if (progress.points < T.cost[0]) return;

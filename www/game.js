@@ -1020,7 +1020,7 @@ function stepFree(dt) {
 
 // gemensamt för båda körsätten: framme vid tornet? slut på farten/bensinen?
 function commonChecks(dt) {
-  if (journey && !arrival && Math.hypot(journey.x - state.x, journey.z - state.z) < ARRIVE) { startArrival(); return; }
+  if (journey && !arrival && Math.hypot(journey.x - state.x, journey.z - state.z) < ARRIVE) { if (journey.kind === 'garage') endRun(false, true); else startArrival(); return; }
   if (state.grounded && state.speed < 0.4) {
     state.lowTime += dt;
     if (veh.fuel && garage.fuel <= 0 && !state.fuelHinted) { state.fuelHinted = true; flash('Bensinen är slut!', 2); }
@@ -1079,7 +1079,13 @@ canvas.addEventListener('pointermove', (ev) => {
   }
   const dx = ev.clientX - touch.x, dy = ev.clientY - touch.y;
   input.drag = Math.max(-1, Math.min(1, dx / 70));
-  if (!touch.jumped && dy < -60 && Math.abs(dy) > Math.abs(dx)) { input.jumpQueued = true; touch.jumped = true; }
+  // svep upp/ned: byt kameravinkel (mer ovanifrån / mer bakifrån)
+  if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 12) {
+    touch.jumped = true; // inget hopp på det här trycket
+    camView = Math.max(0, Math.min(1, camView - (ev.clientY - (touch.vy ?? touch.y)) * 0.004));
+    try { localStorage.setItem('spel.camView', String(camView)); } catch { /* ignoreras */ }
+  }
+  touch.vy = ev.clientY;
 });
 const endTouch = (ev) => {
   if (!touch || ev.pointerId !== touch.id) return;
@@ -1174,7 +1180,12 @@ function step(dt) {
     state.speed -= state.speed * 1.5 * perks.curbLoss * dt;
   }
   // vägen tar slut (stora vägen vid Hemmet eller stranden)
-  if (world.net.atEnd) state.speed = Math.max(0, state.speed - 12 * dt);
+  if (world.net.atEnd) {
+    // båten vid en båtramp: ut i vattnet
+    const ax = state.x - Math.sin(RS.heading) * 6, az = state.z - Math.cos(RS.heading) * 6;
+    if (veh.id === 'boat' && baseH(ax, az) < 2.4) { state.free = true; flash('Ut i vattnet!', 1.2); animateRider(dt, steer); return; }
+    state.speed = Math.max(0, state.speed - 12 * dt);
+  }
 
   const ground = RS.y + (RS.piece.big ? 0.05 : 0.02);
   if (state.grounded) {
@@ -1257,6 +1268,16 @@ function animateRider(dt, steer) {
   r.tail.rotation.x = 0.12 * sp + Math.sin(t * 14) * 0.05 * sp;
   r.tail.scale.z = 0.24 + Math.sin(t * 11) * 0.015 * sp;
   r.hairTufts.forEach((h, i) => { h.rotation.x = 1.9 - sp * 0.3 + Math.sin(t * 13 + i) * 0.12 * sp; });
+  if (veh.id === 'moto' || veh.id === 'boat') {
+    // framåtlutad, händerna på styret/ratten, böjda ben
+    const moto = veh.id === 'moto';
+    r.torso.rotation.x = moto ? -0.55 - sp * 0.1 : -0.3;
+    r.arms.forEach((a, i) => { a.rotation.x = moto ? 1.05 : 0.9; a.rotation.z = (i ? 1 : -1) * (moto ? 0.32 : 0.2); });
+    r.legs.forEach((l) => { l.scale.y = moto ? 0.78 : 0.9; });
+    r.head.rotation.x = moto ? 0.35 : 0.15;
+    r.body.position.y = RIDER_Y[veh.id] + (moto ? Math.sin(t * 9) * 0.015 * sp : 0);
+    r.tilt.rotation.z += (-steer * (moto ? 0.35 : 0.12) - r.tilt.rotation.z) * Math.min(1, dt * 8);
+  } else r.head.rotation.x = 0;
 }
 
 // ============================================================
@@ -1283,7 +1304,8 @@ vBody.setColorAt(0, WHITE); shotMesh.setColorAt(0, WHITE);
 const fxGroup = new THREE.Group();
 scene.add(fxGroup);
 
-const FIGHT_RANGE = 250; // så långt från Stora vägen man kan välja att slåss
+const FIGHT_RANGE = 30;  // man måste vara på Stora vägen för att slåss
+const FIGHT_RANGE_SEA = 90; // med båten: nära sjövägen
 let fight = null;
 let arrival = null;
 const fightUI = {
@@ -1324,7 +1346,7 @@ const pathDOf = (bi, route) => route.sea ? bi * STEP / M_PER_CELL
 function fightSpot() {
   const bi = world.bigIndexNear(state.x, state.z, FIGHT_RANGE);
   if (bi !== null) return { route: world.big, i: bi };
-  if (veh.id === 'boat' && state.free) { const si = world.seaIndexNear(state.x, state.z, FIGHT_RANGE); if (si !== null) return { route: world.sea, i: si }; }
+  if (veh.id === 'boat' && state.free) { const si = world.seaIndexNear(state.x, state.z, FIGHT_RANGE_SEA); if (si !== null) return { route: world.sea, i: si }; }
   return null;
 }
 
@@ -1670,10 +1692,13 @@ function arrivalStep(dt) {
 //  Kamera (lågt bakom, som i bild 1)
 // ============================================================
 let camHeading = state.heading;
+let camView = 0.15;
+try { camView = Number(localStorage.getItem('spel.camView') ?? 0.15); } catch { /* ignoreras */ }
 const camPos = new THREE.Vector3(), camTarget = new THREE.Vector3(), camLook = new THREE.Vector3();
 function updateCamera(dt, snap = false) {
   camHeading += wrapA(state.heading - camHeading) * (snap ? 1 : Math.min(1, dt * 2.5));
-  const back = 3.4 + state.speed * 0.03, up = 1.65;
+  // camView 0 = lågt bakom, 1 = högt ovanifrån (svep upp och ned)
+  const back = (3.4 + state.speed * 0.03) * (1 + camView * 0.7), up = 1.65 + camView * 7;
   const tx = state.x + Math.sin(camHeading) * back;
   const tz = state.z + Math.cos(camHeading) * back;
   let ty = Math.max(state.y + up, world.terrainH(tx, tz) + 1.0);
@@ -1686,7 +1711,7 @@ function updateCamera(dt, snap = false) {
   camTarget.set(tx, ty, tz);
   if (snap) camPos.copy(camTarget); else camPos.lerp(camTarget, Math.min(1, dt * 6));
   camera.position.copy(camPos);
-  camLook.set(state.x - Math.sin(camHeading) * 12, state.y + 1.15, state.z - Math.cos(camHeading) * 12);
+  camLook.set(state.x - Math.sin(camHeading) * (12 - camView * 6), state.y + 1.15 - camView * 0.6, state.z - Math.cos(camHeading) * (12 - camView * 6));
   camera.lookAt(camLook);
   const baseFov = camera.aspect < 1 ? 70 : 58;
   camera.fov += (baseFov + state.speed * 0.25 - camera.fov) * Math.min(1, dt * 2);
@@ -1845,10 +1870,14 @@ function endRun(quit, arrived = false, fightInfo = null) {
     $('btnOverMap').className = 'btn';
   }
   if (journey) {
-    $('overTitle').textContent = arrived ? 'Framme vid tornet!' : quit ? 'Resan avbröts' : 'Farten tog slut!';
-    $('overJourney').textContent = arrived
-      ? `${journey.name} är byggt. Du står nu vid tornet.`
-      : `${fmtDist(res ? res.left : 0)} kvar till tornet. Medan du var på väg kommer en våg – nästa gång fortsätter du från där du kom.`;
+    const gar = journey.kind === 'garage';
+    $('overTitle').textContent = arrived ? (gar ? 'Framme vid garaget!' : 'Framme vid tornet!') : quit ? 'Resan avbröts' : 'Farten tog slut!';
+    $('overJourney').textContent = gar
+      ? (arrived ? `Du är vid garaget i ${journey.name}. Byt fordon i Garaget.` : `${fmtDist(Math.hypot(journey.x - state.x, journey.z - state.z))} kvar till garaget. Nästa gång fortsätter du från där du kom.`)
+      : arrived
+        ? `${journey.name} är byggt. Du står nu vid tornet.`
+        : `${fmtDist(res ? res.left : 0)} kvar till tornet. Medan du var på väg kommer en våg – nästa gång fortsätter du från där du kom.`;
+    if (gar && arrived) $('btnOverMap').className = 'btn btn-ghost';
     journey = null;
   }
   if (fightInfo && fightInfo.toMap) {
@@ -1974,7 +2003,7 @@ function frame(now) {
         // kompass: pil mot tornet (i förhållande till kameran) och avstånd fågelvägen
         const rel = wrapA(bearingTo(state.x, state.z, journey.x, journey.z) - camHeading);
         const dist = Math.max(0, Math.hypot(journey.x - state.x, journey.z - state.z) - ARRIVE);
-        hud.goal.innerHTML = `<span class="compass" style="transform:rotate(${(-rel).toFixed(3)}rad)">⬆</span> ${fmtDist(dist)} till tornet`;
+        hud.goal.innerHTML = `<span class="compass" style="transform:rotate(${(-rel).toFixed(3)}rad)">⬆</span> ${fmtDist(dist)} till ${journey.kind === 'garage' ? 'garaget' : 'tornet'}`;
       }
     }
     if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0 && hud.msg) hud.msg.hidden = true; }

@@ -74,8 +74,8 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
   // ---------- vägbitar: polylinjer med punkter var 2:a meter ----------
   // s / e = id:n på vägar som sitter ihop med början / slutet. bigS / bigE = index på stora vägen.
   class Piece {
-    constructor(pts, { id = null, Y = null, y0 = 0, big = false, sibIndex = 0, offset = 0, s = [], e = [], bigS = null, bigE = null, ra = null, joinE = null } = {}) {
-      this.ra = ra; this.joinE = joinE; // rondellens mitt [x, z]; anslutning till annan väg i slutet { id, i }
+    constructor(pts, { id = null, Y = null, y0 = 0, big = false, sibIndex = 0, offset = 0, s = [], e = [], bigS = null, bigE = null, ra = null, joinE = null, slip = false } = {}) {
+      this.ra = ra; this.joinE = joinE; this.slip = slip; // slip = båtramp (slutar i vattnet) // rondellens mitt [x, z]; anslutning till annan väg i slutet { id, i }
       this.id = big ? 'big' : id;
       this.big = big; this.hw = big ? BIG_HW : HW; this.sibIndex = sibIndex; this.offset = offset;
       this.s = s; this.e = e; this.bigS = bigS; this.bigE = bigE;
@@ -171,7 +171,7 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
   function persist(p) {
     const b = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = 0; i < p.N; i++) { b[0] = Math.min(b[0], p.X[i]); b[1] = Math.min(b[1], p.Z[i]); b[2] = Math.max(b[2], p.X[i]); b[3] = Math.max(b[3], p.Z[i]); }
-    store.pieces[p.id] = { p: encodePoints(p.X, p.Z, p.Y, p.N), b: b.map(Math.round), s: p.s, e: p.e, o: p.offset, k: p.sibIndex, bs: p.bigS, be: p.bigE, ra: p.ra, je: p.joinE };
+    store.pieces[p.id] = { p: encodePoints(p.X, p.Z, p.Y, p.N), b: b.map(Math.round), s: p.s, e: p.e, o: p.offset, k: p.sibIndex, bs: p.bigS, be: p.bigE, ra: p.ra, je: p.joinE, sl: p.slip ? 1 : 0 };
     saveRoadStore(store);
   }
   function relink(p) { const r = store.pieces[p.id]; if (r) { r.s = p.s; r.e = p.e; r.bs = p.bigS; r.be = p.bigE; saveRoadStore(store); } }
@@ -188,7 +188,7 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
     const r = store.pieces[id];
     if (!r) return null;
     const pts = densify(decodePoints(r.p));
-    const p = new Piece(pts, { id, Y: pts.map((q) => q.y), sibIndex: r.k || 0, offset: r.o || 0, s: r.s || [], e: r.e || [], bigS: r.bs ?? null, bigE: r.be ?? null, ra: r.ra || null, joinE: r.je || null });
+    const p = new Piece(pts, { id, Y: pts.map((q) => q.y), sibIndex: r.k || 0, offset: r.o || 0, s: r.s || [], e: r.e || [], bigS: r.bs ?? null, bigE: r.be ?? null, ra: r.ra || null, joinE: r.je || null, slip: !!r.sl });
     fixCurbs(p);
     if (net.onLoad) net.onLoad(p);
     return p;
@@ -258,11 +258,12 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
   // goal = punkt att dra mot (tornet eller stora vägen); stopAtBig = sluta när man når stora vägen
   // mode: 'soft' (mjuk gren), 'sharp' (90-graderssväng direkt) eller { ring: radie, arc: vinkel } (rondell)
   // exclude = id:n på vägar man inte ska ansluta till (föräldern och syskonen)
-  function grow(x, z, h, offset, len, r, goal = null, pull = 0, stopAtBig = false, mode = 'soft', exclude = new Set()) {
+  function grow(x, z, h, offset, len, r, goal = null, pull = 0, stopAtBig = false, mode = 'soft', exclude = new Set(), toWater = false) {
     const pts = [{ x, z }];
-    let desired = h + offset, wander = 0, bigIdx = null, joinE = null, ra = null;
+    let desired = h + offset, wander = 0, bigIdx = null, joinE = null, ra = null, slip = false;
     let i = 1;
-    if (mode === 'sharp') { h += offset; desired = h; }
+    // skarp korsning: svängen tas i en kurva med ca 10 m radie (så att det går att svänga)
+    const sharpTurn = mode === 'sharp' ? STEP / 10 : 0;
     if (mode && mode.ring) {
       // runt rondellens ö (ön till vänster), sedan ut åt höger
       const R = mode.ring, g = h - Math.PI / 2;
@@ -277,18 +278,20 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
       if (i % 10 === 0) {
         wander = wander * 0.9 + (r() - 0.5) * 0.25;
         const look = 170;
-        if (land(x - Math.sin(h) * look, z - Math.cos(h) * look) < 4) {
+        if (!toWater && land(x - Math.sin(h) * look, z - Math.cos(h) * look) < 4) {
           const L = land(x - Math.sin(h + 0.9) * look, z - Math.cos(h + 0.9) * look);
           const Rr = land(x - Math.sin(h - 0.9) * look, z - Math.cos(h - 0.9) * look);
           desired += L > Rr ? 0.45 : -0.45;
         }
         if (pull && goal && i * STEP > 40 && Math.hypot(goal.x - x, goal.z - z) > 150) desired += wrap(bearing(x, z, goal.x, goal.z) - desired) * pull;
-        if (i * STEP > 60) {
+        // båtramp: vägen går ner i vattnet och slutar där
+        if (toWater && land(x, z) < -0.6) { slip = true; break; }
+        if (i * STEP > 60 && !toWater) {
           const nb = nearestBig(x, z, stopAtBig ? 40 : 18, 2);
           if (nb !== null) { bigIdx = nb; pts.push({ x: big.X[nb], z: big.Z[nb] }); break; }
         }
         // en annan väg nära: anslut till den med en korsning i stället för att lägga en väg bredvid
-        if (i * STEP > 90) {
+        if (i * STEP > 90 && !toWater) {
           const nr = nearestRoad(x, z, 16);
           if (nr.piece && !nr.piece.big && !exclude.has(nr.piece.id) && nr.d < 14) {
             joinE = { id: nr.piece.id, i: nr.i };
@@ -297,11 +300,12 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
           }
         }
       }
-      h += Math.max(-0.012, Math.min(0.012, wrap(desired + wander * 0.3 - h)));
+      const maxT = sharpTurn && i * STEP < 40 ? sharpTurn : 0.012;
+      h += Math.max(-maxT, Math.min(maxT, wrap(desired + (sharpTurn && i * STEP < 40 ? 0 : wander * 0.3) - h)));
       x += -Math.sin(h) * STEP; z += -Math.cos(h) * STEP;
       pts.push({ x, z });
     }
-    return { pts, bigIdx, joinE, ra };
+    return { pts, bigIdx, joinE, ra, slip };
   }
   function nearestBig(x, z, maxD, stride = 1) {
     let bd = maxD, bi = null;
@@ -407,12 +411,30 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
         best.goal = { x: big.X[nb], z: big.Z[nb] }; best.pull = 0.5; best.stopAtBig = true;
       }
     }
+    // havet i närheten: ibland leder en gren ner till vattnet (båtramp)
+    const free2 = plans.filter((pl) => !pl.goal);
+    if (free2.length && r() < 0.6) {
+      let best = null, bd = 1600;
+      for (let a = 0; a < 16; a++) {
+        const ang = h + (a / 16) * Math.PI * 2;
+        if (Math.abs(wrap(ang - h)) > 1.7) continue;
+        for (let dd = 60; dd < bd; dd += 40) {
+          const qx = x - Math.sin(ang) * dd, qz = z - Math.cos(ang) * dd;
+          if (land(qx, qz) < -1) { if (dd < bd) { bd = dd; best = { x: qx, z: qz, ang }; } break; }
+        }
+      }
+      if (best) {
+        let pl = free2[0], d0 = Infinity;
+        for (const q of free2) { const dd = Math.abs(wrap(wrap(best.ang - h) - q.o)); if (dd < d0) { d0 = dd; pl = q; } }
+        pl.goal = best; pl.pull = 0.5; pl.toWater = true;
+      }
+    }
     const len = 450 + r() * 350;
     const exclude = new Set([pi.id]);
     const kids = plans.map((pl, k) => {
       const mode = kind === 'round' ? { ring: 16, arc: pl.o + Math.PI } : kind === 'cross' || kind === 'tee' ? 'sharp' : 'soft';
-      const g = grow(x, z, h, kind === 'round' ? 0 : pl.o, len, r, pl.goal, pl.pull, pl.stopAtBig, mode, exclude);
-      const kid = newPiece(g.pts, pi.Y[i], { sibIndex: k, offset: pl.o, bigE: g.bigIdx, joinE: g.joinE, ra: g.ra });
+      const g = grow(x, z, h, kind === 'round' ? 0 : pl.o, pl.toWater ? 1600 : len, r, pl.goal, pl.pull, pl.stopAtBig, mode, exclude, !!pl.toWater);
+      const kid = newPiece(g.pts, pi.Y[i], { sibIndex: k, offset: pl.o, bigE: g.bigIdx, joinE: g.joinE, ra: g.ra, slip: g.slip });
       exclude.add(kid.id);
       return kid;
     });
@@ -536,7 +558,7 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
     const atEndPt = net.dir > 0 ? net.idx >= cur.N - 1.05 : net.idx <= 0.05;
     if (atEndPt) {
       let cands = continuations(cur, net.dir > 0);
-      if (!cands.length && !cur.big) { spawnAt(cur, net.dir > 0); cands = continuations(cur, net.dir > 0); }
+      if (!cands.length && !cur.big && !(cur.slip && net.dir > 0)) { spawnAt(cur, net.dir > 0); cands = continuations(cur, net.dir > 0); }
       if (cands.length) {
         // välj väg efter hur man styr: höger = vägen längst till höger, vänster = längst till vänster, annars rakast
         const travel = headingOf(cur, net.idx, net.dir);
@@ -582,7 +604,7 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
       for (const { p, atEnd } of front) {
         if (pieces.size > 90) break;
         const i = atEnd ? p.N - 1 : 0;
-        if (Math.hypot(p.X[i] - px, p.Z[i] - pz) < 900 && !continuations(p, atEnd).length) spawnAt(p, atEnd);
+        if (Math.hypot(p.X[i] - px, p.Z[i] - pz) < 900 && !continuations(p, atEnd).length && !(p.slip && atEnd)) spawnAt(p, atEnd);
       }
     } else {
       const SP = 300; // en sidoväg ungefär var 600:e meter

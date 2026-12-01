@@ -346,3 +346,5 @@ body.fighting #btnJump, body.fighting #btnKick, body.fighting .hint { display: n
 .hud-fuel { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; font-weight: 700; }
 .hud-fuelbar { width: 90px; height: 10px; background: rgba(0,0,0,.35); }
 .g-warn { margin: 0 0 8px; padding: 10px 12px; border-radius: 12px; background: #3a2020; color: #ffd0c8; font-weight: 700; }
+.g-where { margin: 4px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--surface); font-size: 14px; }
+.g-note { color: var(--muted); font-size: 12px; text-align: right; max-width: 90px; }
