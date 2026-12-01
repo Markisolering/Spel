@@ -6,7 +6,10 @@
 //  2. Android-app (APK, byggd med Capacitor): knappen frågar GitHub om det finns en
 //     nyare release och laddar i så fall ned den nya APK:n som du installerar.
 
-const GITHUB_REPO = 'markisolering/spel';
+const GITHUB_REPO = 'Markisolering/Spel';
+// Liten fil med senaste bygget, publiceras av GitHub Actions i branchen update-info.
+// (GitHubs API har en gräns på 60 frågor/timme per IP-adress, vilket mobilnät ofta slår i.)
+const LATEST_URL = `https://raw.githubusercontent.com/${GITHUB_REPO}/update-info/latest.json`;
 const APK_NAME = 'spel.apk';
 const APK_LATEST_URL = `https://github.com/${GITHUB_REPO}/releases/latest/download/${APK_NAME}`;
 
@@ -89,7 +92,7 @@ ui.updateBtn.addEventListener('click', async () => {
     if (!found) setStatus('Du har senaste versionen.', 'ok');
   } catch (err) {
     console.error(err);
-    setStatus(navigator.onLine ? 'Kunde inte söka efter uppdatering. Försök igen.' : 'Ingen internetanslutning.', 'err');
+    setStatus(navigator.onLine ? `Kunde inte söka efter uppdatering (${err.message}). Försök igen.` : 'Ingen internetanslutning.', 'err');
   } finally {
     ui.updateBtn.disabled = false;
   }
@@ -171,22 +174,32 @@ async function checkWeb() {
 }
 
 // ---------- Android-app: ny APK från GitHub Releases ----------
-async function checkNative() {
-  const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
-    headers: { Accept: 'application/vnd.github+json' },
-    cache: 'no-store',
-  });
-  if (res.status === 404) return false; // inga releaser ännu
-  if (!res.ok) throw new Error(`GitHub svarade ${res.status}`);
+async function latestRelease() {
+  // 1) versionsfilen (ingen frågegräns)
+  try {
+    const res = await fetch(`${LATEST_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (res.ok) {
+      const j = await res.json();
+      if (j.build) return { build: Number(j.build), sha: j.sha || '', url: j.apk || APK_LATEST_URL };
+    }
+  } catch { /* prova reserven */ }
+  // 2) reserv: GitHubs API
+  const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, { cache: 'no-store' });
+  if (res.status === 404) return null; // inga releaser ännu
+  if (!res.ok) throw new Error(`fel ${res.status}${res.status === 403 ? ', för många frågor – vänta en stund' : ''}`);
   const release = await res.json();
+  const asset = (release.assets || []).find((x) => x.name.endsWith('.apk'));
+  return {
+    build: Number(String(release.tag_name).replace(/^build-/, '')) || 0,
+    sha: String(release.target_commitish || '').slice(0, 7),
+    url: asset ? asset.browser_download_url : APK_LATEST_URL,
+  };
+}
 
-  // Taggen är "build-<byggnummer>", samma byggnummer som i version.json.
-  const remoteBuild = Number(String(release.tag_name).replace(/^build-/, '')) || 0;
-  if (remoteBuild <= BUILD.build) return false;
-
-  const asset = (release.assets || []).find((a) => a.name.endsWith('.apk'));
-  const url = asset ? asset.browser_download_url : APK_LATEST_URL;
-  const sha = String(release.target_commitish || '').slice(0, 7);
+async function checkNative() {
+  const latest = await latestRelease();
+  if (!latest || latest.build <= BUILD.build) return false;
+  const remoteBuild = latest.build, url = latest.url, sha = latest.sha;
   offerUpdate(`Ny app-version: ${formatBuild({ build: remoteBuild, sha })}`, () => {
     setStatus('Laddar ned. Öppna filen när den är klar och tryck Installera.');
     // Externa länkar öppnas i telefonens webbläsare, som laddar ned APK:n.

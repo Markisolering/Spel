@@ -87,3 +87,22 @@ jobs:
             --title "Spel ${{ steps.version.outputs.version }} (bygge ${{ steps.version.outputs.build }})" \
             --notes "Automatiskt bygge från ${GITHUB_SHA::7}: $COMMIT_MSG" \
             --latest
+
+      # Liten versionsfil som appen läser för att se om det finns en ny APK.
+      # Ligger i en egen branch (update-info) och hämtas via raw.githubusercontent.com,
+      # som inte har GitHub-API:ets gräns på 60 frågor i timmen.
+      - name: Publicera versionsinfo för appen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="build-${{ steps.version.outputs.build }}"
+          mkdir -p /tmp/info && cd /tmp/info
+          cat > latest.json <<JSON
+          {"build": ${{ steps.version.outputs.build }}, "version": "${{ steps.version.outputs.version }}", "sha": "${GITHUB_SHA::7}", "apk": "https://github.com/${REPO}/releases/download/${TAG}/spel.apk"}
+          JSON
+          cat latest.json
+          git init -q -b update-info
+          git add latest.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Versionsinfo ${TAG}"
+          git push -f -q "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" update-info
