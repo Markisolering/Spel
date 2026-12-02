@@ -9,8 +9,9 @@
   --ok: #5ad19a;
   --err: #ff7a7a;
   --radius: 14px;
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* systemfälten: Capacitor sätter --safe-area-inset-* på Android, annars webbläsarens env() */
+  --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
 }
 
 * { box-sizing: border-box; }
@@ -227,7 +228,7 @@ body:not(.mode-play) .hud-msg { display: none; }
 .node .btn { margin-top: 6px; padding: 10px; }
 
 /* ---------- Färdighetsträd (ringar) ---------- */
-.screen-skills { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; overflow: hidden; padding-bottom: 0; }
+.screen-skills { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; overflow: hidden; padding-bottom: var(--safe-bottom); }
 .screen-skills[hidden] { display: none; }
 .skills-head { width: 100%; flex: none; }
 .skills-body { flex: 1; overflow-y: auto; min-height: 0; }
@@ -259,7 +260,7 @@ body:not(.mode-play) .hud-msg { display: none; }
 .snode.sel .snode-name { color: var(--text); font-weight: 700; }
 
 .spanel {
-  flex: none; margin: 0 -16px; padding: 14px 16px calc(14px + var(--safe-bottom));
+  flex: none; margin: 0 -16px; padding: 14px 16px 14px;
   background: var(--surface); border-radius: 20px 20px 0 0; box-shadow: 0 -8px 24px rgba(0,0,0,.3);
   max-height: 46vh; overflow-y: auto;
 }
