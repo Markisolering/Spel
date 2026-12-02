@@ -264,6 +264,19 @@ function roadMesh(p, a, b) {
   const PROF = p.big ? BIG_PROFILE : ROAD_PROFILE, COLS_ = p.big ? BIG_COLORS : PROFILE_COLORS;
   const P = PROF.length, N = b - a + 1;
   const pos = new Float32Array(N * P * 3), uv = new Float32Array(N * P * 2), col = new Float32Array(N * P * 3), idx = [];
+  // där vägen korsar en annan väg ritas den inte (Stora vägen och äldre vägar vinner),
+  // annars sticker kantsten och betong upp ur den andra vägen
+  const skip = new Uint8Array(N);
+  if (!p.big) {
+    const linked = new Set([...(p.s || []), ...(p.e || [])]);
+    for (let r = 0; r < N; r++) {
+      const i = a + r, n = world.nearestRoad(p.X[i], p.Z[i], 10, p);
+      if (!n.piece || n.d > HW + 0.6) continue;
+      const q = n.piece;
+      if (linked.has(q.id) || (q.s || []).includes(p.id) || (q.e || []).includes(p.id)) continue; // ihopkopplade vid ändarna
+      if (q.big || q.id < p.id) skip[r] = 1;
+    }
+  }
   for (let r = 0; r < N; r++) {
     const i = a + r, h = p.HD[i], nx = Math.cos(h), nz = -Math.sin(h);
     for (let k = 0; k < P; k++) {
@@ -274,7 +287,7 @@ function roadMesh(p, a, b) {
       uv[vI * 2] = (o + p.hw) / (p.hw * 2); uv[vI * 2 + 1] = (i * STEP) / 14;
       const c = curbOn ? COLS_[k] : COLS_[2];
       col[vI * 3] = c.r; col[vI * 3 + 1] = c.g; col[vI * 3 + 2] = c.b;
-      if (r < N - 1 && k < P - 1) { const A = vI, B = vI + 1, C2 = vI + P, D2 = C2 + 1; idx.push(A, B, C2, B, D2, C2); }
+      if (r < N - 1 && k < P - 1 && !skip[r] && !skip[r + 1]) { const A = vI, B = vI + 1, C2 = vI + P, D2 = C2 + 1; idx.push(A, B, C2, B, D2, C2); }
     }
   }
   const geo = new THREE.BufferGeometry();

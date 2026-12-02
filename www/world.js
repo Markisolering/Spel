@@ -479,8 +479,9 @@ export function createWorld({ seed, start, heading = 0, target = null, store }) 
   function spawnSide(j, dir) {
     const r = rng(seed ^ (j * 7919));
     const x = big.X[j], z = big.Z[j], h = big.HD[j] + (dir < 0 ? Math.PI : 0);
-    const o = r() < 0.5 ? 0.9 : -0.9;
-    const g = grow(x, z, h, o, 320 + r() * 200, r);
+    // sväng av i en riktig korsning (nästan rätvinkligt), så att vägen inte ligger ovanpå Stora vägen
+    const o = r() < 0.5 ? 1.35 : -1.35;
+    const g = grow(x, z, h, o, 320 + r() * 200, r, null, 0, false, 'sharp');
     const p = newPiece(g.pts, big.Y[j], { offset: o, bigS: j });
     persist(p);
     if (net.onSpawn) net.onSpawn(null, [p], true);
