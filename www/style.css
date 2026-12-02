@@ -355,3 +355,12 @@ body.fighting #btnJump, body.fighting #btnKick, body.fighting .hint { display: n
   background: var(--surface-2); color: var(--text); font: 700 16px system-ui, sans-serif; cursor: pointer;
 }
 .spanel .spanel-head { padding-right: 40px; }
+
+.top-btns { display: flex; gap: 8px; }
+body.hide-ctl .steer, body.hide-ctl #btnJump, body.hide-ctl #btnKick { display: none !important; }
+body.hide-ctl #ctlToggle { opacity: .6; }
+body:not(.mode-play) .top-btns { display: none; }
+.setting-col { flex-direction: column; align-items: stretch; gap: 10px; }
+.seg { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.seg button { padding: 10px; border: 2px solid var(--surface-2); border-radius: 12px; background: var(--surface-2); color: var(--text); font: 600 14px system-ui, sans-serif; }
+.seg button.on { border-color: var(--accent); background: var(--surface); }

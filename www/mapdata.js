@@ -3,7 +3,7 @@
 // så att de visar exakt samma ö. Kartan ser alltid likadan ut (fast frö).
 import { rng } from './textures.js';
 
-export const COLS = 14, ROWS = 20, CELL = 54, MARGIN = 26;
+export const COLS = 14, ROWS = 24, CELL = 54, MARGIN = 26;
 export const M_PER_CELL = 1000; // en ruta på kartan = 1000 x 1000 meter i skejtvärlden
 export const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 export const cellName = (c, r) => `${LETTERS[c]}${r + 1}`;
@@ -37,8 +37,10 @@ export function makeNoise(seed) {
 }
 export const noise = makeNoise(7171), noise2 = makeNoise(9393), noise3 = makeNoise(5151);
 export const W = COLS * CELL, H = ROWS * CELL;
+// ön ritades för 20 rader; kartan är längre nedåt (mer hav) men ön ska se likadan ut
+const HI = 20 * CELL;
 export function height(px, py) {
-  const x = px / W, y = py / H;
+  const x = px / W, y = py / HI;
   let h = 0, amp = 0.55, f = 3;
   for (let o = 0; o < 5; o++) { h += noise(x * f * 1.4 + o * 13, y * f + o * 7) * amp; amp *= 0.5; f *= 2; }
   const d1 = Math.hypot((x - 0.45) * 1.25, (y - 0.56) * 0.95);
@@ -53,8 +55,8 @@ export function terrainAt(h, px, py) {
   if (h > 0.74) return 'peak';
   if (h > 0.62) return 'mountain';
   if (h > 0.52) return 'hills';
-  const n3 = noise3((px / W) * 11, (py / H) * 15);
-  if (noise2((px / W) * 9, (py / H) * 13) > 0.55) return n3 > 0.6 ? 'birch' : 'forest';
+  const n3 = noise3((px / W) * 11, (py / HI) * 15);
+  if (noise2((px / W) * 9, (py / HI) * 13) > 0.55) return n3 > 0.6 ? 'birch' : 'forest';
   if (n3 > 0.68) return 'flowers';
   if (h < 0.43 && n3 < 0.3) return 'swamp';
   return 'grass';

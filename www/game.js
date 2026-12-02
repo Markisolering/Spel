@@ -11,7 +11,7 @@ import { createPost } from './post.js';
 import { createWorld, HW, BIG_HW, FLAT, STEP, REGION_LABEL, regionAt, baseH, makeDepthTexture, HOME, townAt } from './world.js';
 import { M_PER_CELL, parseCell, COLS, ROWS, PATH, towerXY } from './mapdata.js';
 import { garageOf, selectedVehicle, canStart, renderGarage, ecoFactor, tankSize } from './garage.js';
-import { fmtDist, isSeaTower } from './ui-map.js';
+import { fmtDist, isSeaTower, setMapStyle } from './ui-map.js';
 import { loadRoadStore } from './roads.js';
 let roadStore = null;
 import { POINTS_PER_METER, loadProgress, saveProgress, effects, weaponOf } from './skills.js';
@@ -1756,7 +1756,19 @@ function updateWorld(dt, force = false) {
 //  Grafikinställningar (från menyn)
 // ============================================================
 const post = createPost(renderer);
-function applySettings(s) { post.setLines(s.lines !== false); }
+function applySettings(s) {
+  post.setLines(s.lines !== false);
+  document.body.classList.toggle('hide-ctl', s.buttons === false);
+  setMapStyle(s.mapStyle || 'classic');
+}
+// ögat bredvid paus: visa/dölj knapparna nere i bild
+document.getElementById('ctlToggle').addEventListener('click', () => {
+  let st = {};
+  try { st = JSON.parse(localStorage.getItem('spel.settings') || '{}'); } catch { /* ignoreras */ }
+  st.buttons = st.buttons === false;
+  try { localStorage.setItem('spel.settings', JSON.stringify(st)); } catch { /* ignoreras */ }
+  window.dispatchEvent(new CustomEvent('spel-settings', { detail: st }));
+});
 try { applySettings(JSON.parse(localStorage.getItem('spel.settings') || '{}')); } catch { applySettings({}); }
 window.addEventListener('spel-settings', (ev) => applySettings(ev.detail || {}));
 

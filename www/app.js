@@ -61,6 +61,20 @@ function saveSettings(s) {
   window.dispatchEvent(new CustomEvent('spel-settings', { detail: s }));
 }
 const settings = loadSettings();
+const btnSwitch = $('setButtons');
+if (btnSwitch) {
+  btnSwitch.checked = settings.buttons !== false;
+  btnSwitch.addEventListener('change', () => { settings.buttons = btnSwitch.checked; saveSettings(settings); });
+}
+// världskartans stil
+const styleSeg = $('setMapStyle');
+const markStyle = () => styleSeg && styleSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.style === (settings.mapStyle || 'classic')));
+if (styleSeg) {
+  markStyle();
+  styleSeg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { settings.mapStyle = b.dataset.style; saveSettings(settings); markStyle(); }));
+}
+// knappen bredvid paus visar/döljer knapparna och håller reglaget i synk
+window.addEventListener('spel-settings', (ev) => { if (btnSwitch && ev.detail) btnSwitch.checked = ev.detail.buttons !== false; });
 const linesSwitch = $('setLines');
 if (linesSwitch) {
   linesSwitch.checked = settings.lines !== false;

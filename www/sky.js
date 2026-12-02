@@ -119,7 +119,9 @@ function cloud(g, r, az, el, wRad, hRad, opt) {
   const h = hRad * PX_EL, w = wRad * PX_EL; // måla i höjdskala, sträck i sidled vid utritning
   const img = paintCumulus(r, w, h, opt);
   const k = PX_AZ / PX_EL;
-  g.drawImage(img.canvas, xOf(az) - img.ox * k, yOf(el) - img.oy, img.canvas.width * k, img.canvas.height);
+  // runt hela varvet: moln som går över kanten ritas även på andra sidan (ingen söm)
+  const x = xOf(az) - img.ox * k, w2 = img.canvas.width * k;
+  for (const dx of [-W, 0, W]) if (x + dx < W && x + dx + w2 > 0) g.drawImage(img.canvas, x + dx, yOf(el) - img.oy, w2, img.canvas.height);
 }
 
 function paintPanorama() {
@@ -184,6 +186,7 @@ export function createSky() {
   const tex = new THREE.CanvasTexture(paintPanorama());
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.RepeatWrapping;
   tex.generateMipmaps = false;
 
   const mat = new THREE.ShaderMaterial({

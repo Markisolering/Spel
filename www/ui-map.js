@@ -56,45 +56,105 @@ function waveList(w) {
 
 
 // ---------------- Rita grundkartan (en gång) ----------------
+// ---------------- Kartstilar (Inställningar → Grafik) ----------------
+export const MAP_STYLES = {
+  classic: { label: 'Klassisk', frame: '#efe3c4', grid: 'rgba(70, 55, 35, 0.3)', text: '#5a4630', road: ['#6b4f2e', '#d8b67e', 'rgba(120,90,50,.5)'], sea: 'rgba(255,255,255,.85)',
+    tree: ['#4c7f33', '#2f4a22'], birch: ['#b5d77a', '#6f8a4a'], mtn: ['#cbbd9f', '#5a4c3a', '#ffffff'], house: ['#f3ece0', '#5a4630'] },
+  treasure: { label: 'Skattkarta', frame: '#d6bf8e', grid: 'rgba(90, 60, 30, 0.35)', text: '#5a3a1a', road: ['#5a3416', '#c9a46a', 'rgba(90,52,22,.6)'], sea: 'rgba(90,52,22,.7)',
+    tree: ['#7a6a3a', '#4a3a1a'], birch: ['#a89a62', '#5a4a2a'], mtn: ['#c9b27a', '#4a3216', '#efe2c0'], house: ['#efe0bc', '#4a3216'] },
+  watercolor: { label: 'Akvarell', frame: '#f7f2e7', grid: 'rgba(90, 90, 120, 0.16)', text: '#4a5060', road: ['#a08060', '#efdcb4', 'rgba(150,120,90,.35)'], sea: 'rgba(255,255,255,.8)',
+    tree: ['#6e9f5a', '#5a8048'], birch: ['#bcd99a', '#8aa870'], mtn: ['#d8ccb4', '#8a7c66', '#ffffff'], house: ['#fbf6ec', '#8a7a66'] },
+  blueprint: { label: 'Ritning', frame: '#12325f', grid: 'rgba(255, 255, 255, 0.22)', text: '#dfe9ff', road: ['#ffffff', '#2a5ea8', 'rgba(255,255,255,.6)'], sea: 'rgba(255,255,255,.8)',
+    tree: ['rgba(0,0,0,0)', '#cfe0ff'], birch: ['rgba(0,0,0,0)', '#cfe0ff'], mtn: ['rgba(0,0,0,0)', '#ffffff', 'rgba(255,255,255,.4)'], house: ['#2a5ea8', '#ffffff'] },
+};
+let mapStyle = 'classic';
+try { mapStyle = JSON.parse(localStorage.getItem('spel.settings') || '{}').mapStyle || 'classic'; } catch { /* ignoreras */ }
+if (!MAP_STYLES[mapStyle]) mapStyle = 'classic';
+const ST = () => MAP_STYLES[mapStyle];
+
+const RES = 2; // grundkartan ritas i dubbel upplösning
 let baseCanvas = null;
 function paintBase() {
+  const st = ST(), style = mapStyle;
   const c = document.createElement('canvas');
-  c.width = W; c.height = H;
+  const PW = W * RES, PH = H * RES;
+  c.width = PW; c.height = PH;
   const g = c.getContext('2d');
-  const img = g.createImageData(W, H);
+  const img = g.createImageData(PW, PH);
   const hex = (s) => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
   const cols = Object.fromEntries(Object.entries(TERRAIN).map(([k, v]) => [k, hex(v.color)]));
-  const hs = new Float32Array(W * H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) hs[y * W + x] = height(x, y);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = y * W + x, h = hs[i];
-    const t = terrainAt(h, x, y);
+  // höjden räknas i vanlig upplösning och interpoleras (det dyra är höjdfunktionen)
+  const W1 = W + 1, H1 = H + 1, hb = new Float32Array(W1 * H1);
+  for (let y = 0; y < H1; y++) for (let x = 0; x < W1; x++) hb[y * W1 + x] = height(x, y);
+  const hAt = (fx, fy) => {
+    const x0 = Math.min(W - 1, Math.floor(fx)), y0 = Math.min(H - 1, Math.floor(fy)), tx = fx - x0, ty = fy - y0;
+    const a = hb[y0 * W1 + x0], b = hb[y0 * W1 + x0 + 1], c2 = hb[(y0 + 1) * W1 + x0], d = hb[(y0 + 1) * W1 + x0 + 1];
+    return (a + (b - a) * tx) * (1 - ty) + (c2 + (d - c2) * tx) * ty;
+  };
+  const hs = new Float32Array(PW * PH);
+  for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) hs[y * PW + x] = hAt(x / RES, y / RES);
+  const sepia = (R, G, B) => { const l = 0.3 * R + 0.59 * G + 0.11 * B; return [l * 0.95 + 48, l * 0.82 + 30, l * 0.58 + 12]; };
+  for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
+    const i = y * PW + x, h = hs[i];
+    const t = terrainAt(h, x / RES, y / RES), water = !!TERRAIN[t].water;
     let [R, G, B] = cols[t];
-    const dx = hs[Math.min(i + 1, hs.length - 1)] - h, dy = hs[Math.min(i + W, hs.length - 1)] - h;
-    const shade = TERRAIN[t].water ? 0 : Math.max(-0.25, Math.min(0.25, -(dx + dy) * 60));
-    const n = Math.abs((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1) * 0.04;
-    const k = 1 + shade + n;
-    const coast = (h >= 0.32) !== (hs[Math.min(i + 1, hs.length - 1)] >= 0.32) || (h >= 0.32) !== (hs[Math.min(i + W, hs.length - 1)] >= 0.32);
-    if (coast) { R = 60; G = 55; B = 50; } else { R *= k; G *= k; B *= k; }
-    if (TERRAIN[t].water && !coast && (y % 9 === 0) && ((x + Math.floor(y / 9) * 17) % 26 < 7)) { R += 25; G += 25; B += 25; }
+    const hr = hs[Math.min(i + 1, hs.length - 1)], hd = hs[Math.min(i + PW, hs.length - 1)];
+    const shade = water ? 0 : Math.max(-0.25, Math.min(0.25, -((hr - h) + (hd - h)) * 60 * RES));
+    const n = Math.abs((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1);
+    const coast = (h >= 0.32) !== (hr >= 0.32) || (h >= 0.32) !== (hd >= 0.32);
+    const waveLine = water && (y % (9 * RES) < RES) && ((x + Math.floor(y / (9 * RES)) * 17 * RES) % (26 * RES) < 7 * RES);
+    if (style === 'blueprint') {
+      // ritning: djupblått hav, ljusare land, vita höjdkurvor
+      if (water) { const dd = Math.max(0, Math.min(1, (0.32 - h) / 0.2)); R = 26 - dd * 10; G = 70 - dd * 25; B = 130 - dd * 30; }
+      else { R = 38; G = 92; B = 160; }
+      const band = Math.floor(h / 0.045), bandR = Math.floor(hr / 0.045), bandD = Math.floor(hd / 0.045);
+      if (!water && (band !== bandR || band !== bandD)) { R = G = B = 170; R = 150; G = 190; B = 240; }
+      if (coast) { R = 235; G = 245; B = 255; }
+      if (n < 0.02) { R += 10; G += 10; B += 12; }
+    } else if (style === 'treasure') {
+      // skattkarta: gulnat papper, bruna toner, streckat hav
+      const k = 1 + shade * 1.3 + n * 0.06;
+      if (water) { const dd = Math.max(0, Math.min(1, (0.32 - h) / 0.15)); R = 196 - dd * 30; G = 190 - dd * 28; B = 160 - dd * 20; if (waveLine) { R -= 40; G -= 40; B -= 35; } }
+      else { [R, G, B] = sepia(R * k, G * k, B * k); }
+      if (coast) { R = 70; G = 42; B = 20; }
+    } else if (style === 'watercolor') {
+      // akvarell: ljusa, mjuka färger och en mörkare kant längs vattnet
+      const k = 1 + shade * 0.7;
+      R = R * k * 0.75 + 70; G = G * k * 0.75 + 70; B = B * k * 0.75 + 72;
+      if (water && h > 0.28) { R -= 25; G -= 15; B -= 5; }
+      if (coast) { R -= 30; G -= 30; B -= 25; }
+      const paper = (n - 0.5) * 14; R += paper; G += paper; B += paper;
+    } else {
+      const k = 1 + shade + n * 0.04;
+      if (coast) { R = 60; G = 55; B = 50; } else { R *= k; G *= k; B *= k; }
+      if (waveLine) { R += 25; G += 25; B += 25; }
+    }
     img.data.set([R, G, B, 255], i * 4);
   }
   g.putImageData(img, 0, 0);
+  if (style === 'watercolor') {
+    // mjuka upp kanterna (som våt färg) och lägg tillbaka lite skärpa
+    const tmp = document.createElement('canvas'); tmp.width = PW; tmp.height = PH;
+    const tg = tmp.getContext('2d'); tg.filter = 'blur(3px)'; tg.drawImage(c, 0, 0);
+    g.globalAlpha = 0.65; g.drawImage(tmp, 0, 0); g.globalAlpha = 1;
+  }
+  g.scale(RES, RES);
   const r = rng(55);
   for (let i = 0; i < 2600; i++) {
     const x = r() * W, y = r() * H, t = terrainAt(height(x, y), x, y);
     if (PATH.set.has(cellName(Math.floor(x / CELL), Math.floor(y / CELL)))) continue;
     if (t === 'forest' || t === 'birch') {
-      g.fillStyle = t === 'birch' ? '#b5d77a' : '#4c7f33'; g.strokeStyle = t === 'birch' ? '#6f8a4a' : '#2f4a22'; g.lineWidth = 1;
+      const [fc, sc] = t === 'birch' ? st.birch : st.tree;
+      g.fillStyle = fc; g.strokeStyle = sc; g.lineWidth = 1;
       g.beginPath(); g.arc(x, y, 3.2, 0, Math.PI * 2); g.fill(); g.stroke();
-    } else if (t === 'flowers' && r() < 0.6) {
-      g.fillStyle = ['#e5533d', '#f2d43a', '#ffffff', '#9a5fd0'][Math.floor(r() * 4)];
+    } else if (t === 'flowers' && r() < 0.6 && style !== 'blueprint') {
+      g.fillStyle = style === 'treasure' ? '#8a5a2a' : ['#e5533d', '#f2d43a', '#ffffff', '#9a5fd0'][Math.floor(r() * 4)];
       g.beginPath(); g.arc(x, y, 1.6, 0, Math.PI * 2); g.fill();
     } else if (t === 'swamp' && r() < 0.5) {
-      g.strokeStyle = '#4f6a3f'; g.lineWidth = 1;
+      g.strokeStyle = style === 'blueprint' ? '#cfe0ff' : style === 'treasure' ? '#5a4220' : '#4f6a3f'; g.lineWidth = 1;
       g.beginPath(); g.moveTo(x, y + 3); g.lineTo(x - 1, y - 3); g.moveTo(x + 2, y + 3); g.lineTo(x + 3, y - 2); g.stroke();
     } else if ((t === 'mountain' || t === 'peak') && r() < 0.5) {
-      g.strokeStyle = '#5a4c3a'; g.lineWidth = 1.4; g.fillStyle = t === 'peak' ? '#ffffff' : '#cbbd9f';
+      g.strokeStyle = st.mtn[1]; g.lineWidth = 1.4; g.fillStyle = t === 'peak' ? st.mtn[2] : st.mtn[0];
       g.beginPath(); g.moveTo(x - 7, y + 5); g.lineTo(x, y - 7); g.lineTo(x + 7, y + 5); g.closePath(); g.fill(); g.stroke();
     }
   }
@@ -102,24 +162,41 @@ function paintBase() {
   g.lineJoin = g.lineCap = 'round';
   const land = PATH.pts.slice(PATH.landIdx - 1), seaPts = PATH.pts.slice(0, PATH.landIdx);
   const trace = (pts) => { g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p.x * CELL, p.y * CELL) : g.moveTo(p.x * CELL, p.y * CELL))); };
-  // sjövägen: streckad linje på vattnet
-  trace(seaPts); g.setLineDash([10, 8]); g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 5; g.stroke(); g.setLineDash([]);
-  trace(land); g.strokeStyle = '#6b4f2e'; g.lineWidth = 24; g.stroke();
-  trace(land); g.strokeStyle = '#d8b67e'; g.lineWidth = 19; g.stroke();
-  trace(land); g.setLineDash([3, 9]); g.strokeStyle = 'rgba(120,90,50,.5)'; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
+  trace(seaPts); g.setLineDash([10, 8]); g.strokeStyle = st.sea; g.lineWidth = 5; g.stroke(); g.setLineDash([]);
+  trace(land); g.strokeStyle = st.road[0]; g.lineWidth = 24; g.stroke();
+  trace(land); g.strokeStyle = st.road[1]; g.lineWidth = 19; g.stroke();
+  trace(land); g.setLineDash([3, 9]); g.strokeStyle = st.road[2]; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
   // städer: små hus
   const tr = rng(808);
   for (const t of TOWNS) {
     for (let k = 0; k < 14; k++) {
       const x = (t.c + 0.5 + (tr() - 0.5) * 0.75) * CELL, y = (t.r + 0.5 + (tr() - 0.5) * 0.75) * CELL;
-      g.fillStyle = '#f3ece0'; g.strokeStyle = '#5a4630'; g.lineWidth = 1;
+      g.fillStyle = st.house[0]; g.strokeStyle = st.house[1]; g.lineWidth = 1;
       g.fillRect(x - 3, y - 2, 6, 5); g.strokeRect(x - 3, y - 2, 6, 5);
-      g.fillStyle = ['#c4532f', '#2b8f8c', '#d96a2b'][k % 3];
+      g.fillStyle = style === 'classic' || style === 'watercolor' ? ['#c4532f', '#2b8f8c', '#d96a2b'][k % 3] : st.house[1];
       g.beginPath(); g.moveTo(x - 4, y - 2); g.lineTo(x, y - 6); g.lineTo(x + 4, y - 2); g.closePath(); g.fill(); g.stroke();
     }
   }
+  // skattkarta: kompassros och mörka hörn
+  if (style === 'treasure') {
+    const cx = W - 70, cy = H - 90;
+    g.strokeStyle = '#4a3216'; g.fillStyle = '#4a3216'; g.lineWidth = 1.5;
+    g.beginPath(); g.arc(cx, cy, 34, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(cx, cy, 28, 0, Math.PI * 2); g.stroke();
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4, L = k % 2 ? 22 : 40;
+      g.beginPath(); g.moveTo(cx + Math.sin(a) * L, cy - Math.cos(a) * L);
+      g.lineTo(cx + Math.sin(a + 0.25) * 7, cy - Math.cos(a + 0.25) * 7); g.lineTo(cx + Math.sin(a - 0.25) * 7, cy - Math.cos(a - 0.25) * 7);
+      g.closePath(); k % 2 ? g.stroke() : g.fill();
+    }
+    g.font = 'bold 14px Georgia, serif'; g.textAlign = 'center'; g.fillText('N', cx, cy - 46);
+    const vg = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+    vg.addColorStop(0, 'rgba(90,55,20,0)'); vg.addColorStop(1, 'rgba(90,55,20,0.45)');
+    g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  }
   baseCanvas = c;
 }
+export function setMapStyle(style) { if (MAP_STYLES[style] && style !== mapStyle) { mapStyle = style; baseCanvas = null; } }
 
 // ---------------- Själva tower defence-spelet ----------------
 export const METERS_PER_CELL = M_PER_CELL; // en ruta = 1000 m i skejtvärlden
@@ -297,7 +374,8 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
   }
 
   // ---------------- zoom ----------------
-  const minZoom = () => Math.min(1, (scroller.clientWidth || 360) / (W + MARGIN));
+  // utzoomad: kartan fyller hela ytan (ingen tom yta under)
+  const minZoom = () => Math.min(1, Math.max((scroller.clientWidth || 360) / (W + MARGIN), (scroller.clientHeight || 600) / (H + MARGIN)));
   const maxZoom = 2;
   function setZoom(z, fx = scroller.clientWidth / 2, fy = scroller.clientHeight / 2) {
     z = Math.max(minZoom(), Math.min(maxZoom, z));
@@ -321,8 +399,9 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
     }
     const g = canvas.getContext('2d');
     g.setTransform(dpr * zoom, 0, 0, dpr * zoom, 0, 0);
-    g.fillStyle = '#efe3c4'; g.fillRect(0, 0, W + MARGIN, H + MARGIN);
-    g.drawImage(baseCanvas, MARGIN, MARGIN);
+    g.fillStyle = ST().frame; g.fillRect(0, 0, W + MARGIN, H + MARGIN);
+    scroller.style.background = ST().frame;
+    g.drawImage(baseCanvas, MARGIN, MARGIN, W, H);
     g.save();
     g.translate(MARGIN, MARGIN);
     // vägar som byggts i skejtvärlden (mindre vägar)
@@ -336,7 +415,7 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
         g.stroke();
       }
     }
-    g.strokeStyle = 'rgba(70, 55, 35, 0.3)'; g.lineWidth = 1 / zoom;
+    g.strokeStyle = ST().grid; g.lineWidth = 1 / zoom;
     for (let c = 0; c <= COLS; c++) { g.beginPath(); g.moveTo(c * CELL, 0); g.lineTo(c * CELL, H); g.stroke(); }
     for (let r = 0; r <= ROWS; r++) { g.beginPath(); g.moveTo(0, r * CELL); g.lineTo(W, r * CELL); g.stroke(); }
     const X = (v) => v * CELL;
@@ -443,10 +522,10 @@ export function createWorldMap({ scroller, panel, bar, progress, onChange, onSka
       g.font = '11px system-ui, sans-serif'; g.fillText('🔧', X(p.x), X(p.y) + 1);
     }
     // städernas namn
-    g.font = '600 10px system-ui, sans-serif'; g.fillStyle = '#3b2a18';
+    g.font = '600 10px system-ui, sans-serif'; g.fillStyle = mapStyle === 'blueprint' ? '#ffffff' : '#3b2a18';
     for (const t of TOWNS) g.fillText(t.name, X(t.c + 0.5), X(t.r + 0.95));
     g.restore();
-    g.fillStyle = '#5a4630'; g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = ST().text; g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     for (let c = 0; c < COLS; c++) g.fillText(LETTERS[c], MARGIN + (c + 0.5) * CELL, MARGIN / 2);
     for (let r = 0; r < ROWS; r++) g.fillText(String(r + 1), MARGIN / 2, MARGIN + (r + 0.5) * CELL);
   }

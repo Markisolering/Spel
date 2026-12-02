@@ -24,10 +24,15 @@
       <span id="hudGoal" class="hud-goal" hidden></span>
       <span id="hudFuel" class="hud-fuel" hidden><span>⛽</span><span class="hud-fuelbar"><span id="hudFuelFill"></span></span><span id="hudFuelText"></span></span>
     </div>
+    <div class="top-btns">
+    <button id="ctlToggle" class="icon-btn" aria-label="Visa eller dölj knapparna">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 5C6.5 5 2.7 9.2 1.5 12c1.2 2.8 5 7 10.5 7s9.3-4.2 10.5-7C21.3 9.2 17.5 5 12 5zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm0-6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
+    </button>
     <button id="menuBtn" class="icon-btn" aria-label="Paus">
       <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/></svg>
       <span id="menuDot" class="dot" hidden></span>
     </button>
+    </div>
   </header>
 
   <main id="stage">
@@ -160,6 +165,22 @@
         </span>
         <input type="checkbox" id="setLines" class="switch" checked>
       </label>
+      <label class="setting">
+        <span>
+          <strong>Visa knappar</strong>
+          <small>◀ ▶ Hoppa och Sparka nere i bild. Utan dem: svep för att svänga, tryck för att hoppa.</small>
+        </span>
+        <input type="checkbox" id="setButtons" class="switch" checked>
+      </label>
+      <div class="setting setting-col">
+        <span><strong>Världskartans stil</strong></span>
+        <div class="seg" id="setMapStyle">
+          <button data-style="classic">Klassisk</button>
+          <button data-style="treasure">Skattkarta</button>
+          <button data-style="watercolor">Akvarell</button>
+          <button data-style="blueprint">Ritning</button>
+        </div>
+      </div>
     </div>
 
     <div id="panelDev" role="tabpanel" aria-labelledby="tabDev" hidden>
